@@ -4,6 +4,7 @@ import {
   type AiUsage,
   type ChatMessage,
   type GenerateResult,
+  type LeadCapturePayload,
 } from './types'
 import { HANDOFF_SENTINEL, aiRequestTimeoutMs } from './defaults'
 import { generateOpenAi } from './providers/openai'
@@ -56,18 +57,77 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
   return parseGeneration(result.text, result.usage)
 }
 
+const LEAD_JSON_SENTINEL_RE = /\[\[CREATE_LEAD:(\{[^\r\n]*\})\]\]/g
+const LEAD_FALLBACK_SENTINEL_RE = /\[\[CREATE_LEAD:[^\r\n]*?\]\]/g
+
+function trimOptional(val: unknown, max: number): string | undefined {
+  if (typeof val !== 'string') return undefined
+  const trimmed = val.trim()
+  return trimmed ? trimmed.slice(0, max) : undefined
+}
+
+function parseNumericBudget(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('-')) return 0
+    const withoutCommas = trimmed.replace(/,/g, '')
+    const match = withoutCommas.match(/\d+(?:\.\d+)?/)
+    if (!match) return 0
+    const parsed = Number(match[0])
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  }
+  return 0
+}
+
+function parseLeadPayload(jsonRaw: string): LeadCapturePayload | null {
+  try {
+    const parsed = JSON.parse(jsonRaw.trim()) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return null
+    const title = trimOptional(parsed.title, 200)
+    if (!title) return null
+
+    const value = parseNumericBudget(parsed.value)
+
+    return {
+      title,
+      value,
+      ...(trimOptional(parsed.name, 120) ? { name: trimOptional(parsed.name, 120) } : {}),
+      ...(trimOptional(parsed.email, 200) ? { email: trimOptional(parsed.email, 200) } : {}),
+      ...(trimOptional(parsed.company, 120) ? { company: trimOptional(parsed.company, 120) } : {}),
+      ...(trimOptional(parsed.notes, 1000) ? { notes: trimOptional(parsed.notes, 1000) } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
- * Split the raw model output into `{ text, handoff, usage }`. The
- * sentinel can appear alone or trailing a partial reply; either way we
- * treat the turn as a handoff and strip the marker from any remaining
- * text. `usage` is passed straight through (null when the provider
- * didn't report it).
+ * Split the raw model output into `{ text, handoff, lead?, usage }`.
+ * Sentinels can appear alone or trailing a reply; either way we parse
+ * them and strip the markers from the customer-facing text.
  */
 export function parseGeneration(
   raw: string,
   usage: AiUsage | null = null,
 ): GenerateResult {
-  const handoff = raw.includes(HANDOFF_SENTINEL)
-  const text = raw.split(HANDOFF_SENTINEL).join('').trim()
-  return { text, handoff, usage }
+  let lead: LeadCapturePayload | null = null
+  const withoutJsonLead = raw.replace(LEAD_JSON_SENTINEL_RE, (_match, jsonBody: string) => {
+    if (!lead) {
+      lead = parseLeadPayload(jsonBody)
+    }
+    return ''
+  })
+  const withoutLead = withoutJsonLead.replace(LEAD_FALLBACK_SENTINEL_RE, '')
+
+  const handoff = withoutLead.includes(HANDOFF_SENTINEL)
+  const text = withoutLead.split(HANDOFF_SENTINEL).join('').trim()
+  return {
+    text,
+    handoff,
+    ...(lead ? { lead } : {}),
+    usage,
+  }
 }

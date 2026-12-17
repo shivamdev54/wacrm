@@ -23,6 +23,14 @@ export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
  */
 export const HANDOFF_SENTINEL = '[[HANDOFF]]'
 
+/**
+ * Optional sentinel the model can append in auto-reply mode when a
+ * customer expresses buying/service interest and shares lead details.
+ * Parsed and stripped by `generateReply` before sending to WhatsApp.
+ */
+export const LEAD_SENTINEL_PREFIX = '[[CREATE_LEAD:'
+export const LEAD_SENTINEL_SUFFIX = ']]'
+
 /** Cap on generated reply length — keeps WhatsApp replies short and
  *  bounds token spend on the caller's own key. */
 export const MAX_OUTPUT_TOKENS = 1024
@@ -70,6 +78,9 @@ export function buildSystemPrompt(args: {
   if (mode === 'auto_reply') {
     parts.push(
       `You are replying automatically with no human in the loop. If you cannot confidently and safely help — the customer explicitly asks for a human, is upset or complaining, or the request needs information you do not have — reply with exactly ${HANDOFF_SENTINEL} and nothing else. A human agent will then take over. Prefer handing off over guessing.`,
+    )
+    parts.push(
+      `Lead capture: if the customer shows clear buying or service interest and has shared what they need (and optionally their name, email, company, or budget), append ${LEAD_SENTINEL_PREFIX}{"title":"<short deal title>","value":<numeric budget from the conversation, or 0 if not mentioned>,"name":"<optional>","email":"<optional>","company":"<optional>","notes":"<short summary>"}${LEAD_SENTINEL_SUFFIX} on a new line at the end of your reply. Extract the numeric budget from the full conversation history as a plain number only (no currency symbols or commas). Emit this both when a lead is first qualified and again if the customer later updates their budget, company, email, or project details. Keep JSON on one line, and never mention this tag to the customer.`,
     )
   }
 

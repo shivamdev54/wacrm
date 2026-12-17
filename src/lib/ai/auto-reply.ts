@@ -7,6 +7,7 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
+import { captureAiLead } from './lead-capture'
 import {
   engineSendText,
   loadAccountMetaCredentials,
@@ -136,7 +137,7 @@ export async function dispatchInboundToAiReply(
       knowledge,
     })
 
-    const { text, handoff, usage } = await generateReply({
+    const { text, handoff, lead, usage } = await generateReply({
       config,
       systemPrompt,
       messages,
@@ -155,6 +156,16 @@ export async function dispatchInboundToAiReply(
       model: config.model,
       usage,
     })
+
+    if (lead) {
+      await captureAiLead(db, {
+        accountId,
+        userId: configOwnerUserId,
+        contactId,
+        conversationId,
+        lead,
+      })
+    }
 
     if (handoff || !text) {
       // The model can't (or shouldn't) answer — stop auto-replying on

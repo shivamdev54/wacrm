@@ -56,12 +56,24 @@ export interface ProviderResult {
   usage: AiUsage | null
 }
 
+/** Structured lead/deal data emitted by the model in auto-reply mode. */
+export interface LeadCapturePayload {
+  title: string
+  value?: number
+  name?: string
+  email?: string
+  company?: string
+  notes?: string
+}
+
 /** Outcome of a generation call. */
 export interface GenerateResult {
-  /** The reply text, with any handoff sentinel stripped. */
+  /** The reply text, with any handoff or lead-capture sentinels stripped. */
   text: string
   /** True when the model asked to hand off to a human (auto-reply mode). */
   handoff: boolean
+  /** Parsed lead payload when the model emitted `[[CREATE_LEAD:...]]`. */
+  lead?: LeadCapturePayload | null
   /** Provider token usage for this call, or null when unavailable. */
   usage: AiUsage | null
 }

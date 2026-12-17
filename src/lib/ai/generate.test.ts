@@ -69,6 +69,62 @@ describe('parseGeneration', () => {
       usage,
     })
   })
+
+  it('parses and strips the CREATE_LEAD sentinel', () => {
+    const raw =
+      'Great, I have noted your request!\n[[CREATE_LEAD:{"title":"AI Chatbot - Shivam","value":1500,"name":"Shivam","email":"shivam@example.com","notes":"Needs WhatsApp AI bot"}]]'
+    expect(parseGeneration(raw)).toEqual({
+      text: 'Great, I have noted your request!',
+      handoff: false,
+      lead: {
+        title: 'AI Chatbot - Shivam',
+        value: 1500,
+        name: 'Shivam',
+        email: 'shivam@example.com',
+        notes: 'Needs WhatsApp AI bot',
+      },
+      usage: null,
+    })
+  })
+
+  it('strips malformed CREATE_LEAD sentinels without failing the reply', () => {
+    expect(parseGeneration('Hello! [[CREATE_LEAD:not-json]]')).toEqual({
+      text: 'Hello!',
+      handoff: false,
+      usage: null,
+    })
+  })
+
+  it('parses formatted currency strings for budget values', () => {
+    for (const [rawValue, expected] of [
+      ['5,000', 5000],
+      ['INR 5,000', 5000],
+      ['$1,500', 1500],
+    ] as const) {
+      const raw = `Got it!\n[[CREATE_LEAD:${JSON.stringify({ title: 'Deal', value: rawValue })}]]`
+      expect(parseGeneration(raw)).toEqual({
+        text: 'Got it!',
+        handoff: false,
+        lead: { title: 'Deal', value: expected },
+        usage: null,
+      })
+    }
+  })
+
+  it('does not truncate JSON containing ]] inside a string value', () => {
+    const raw =
+      'Noted!\n[[CREATE_LEAD:{"title":"Bot","value":1200,"notes":"Budget [confirmed]] by client"}]]'
+    expect(parseGeneration(raw)).toEqual({
+      text: 'Noted!',
+      handoff: false,
+      lead: {
+        title: 'Bot',
+        value: 1200,
+        notes: 'Budget [confirmed]] by client',
+      },
+      usage: null,
+    })
+  })
 })
 
 describe('generateReply — OpenAI', () => {
