@@ -61,6 +61,10 @@ export interface DispatchInput {
   context?: AutomationContext
 }
 
+export interface AutomationDispatchResult {
+  sentMessage: boolean
+}
+
 /**
  * Fire all active automations matching the given trigger for an
  * account.
@@ -69,7 +73,10 @@ export interface DispatchInput {
  * All errors are caught and logged; per-automation failures are
  * recorded into automation_logs with status='failed'.
  */
-export async function runAutomationsForTrigger(input: DispatchInput): Promise<void> {
+export async function runAutomationsForTrigger(
+  input: DispatchInput,
+): Promise<AutomationDispatchResult> {
+  let sentMessage = false
   try {
     const db = supabaseAdmin()
 
@@ -89,11 +96,11 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
         .maybeSingle()
       if (ownErr) {
         console.error('[automations] contact ownership check failed:', ownErr)
-        return
+        return { sentMessage: false }
       }
       if (!owned) {
         console.warn('[automations] contact not in account, refusing dispatch', input.contactId)
-        return
+        return { sentMessage: false }
       }
     }
 
@@ -112,14 +119,14 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
         .maybeSingle()
       if (convErr) {
         console.error('[automations] conversation ownership check failed:', convErr)
-        return
+        return { sentMessage: false }
       }
       if (!conv) {
         console.warn(
           '[automations] conversation not in account, refusing dispatch',
           input.context.conversation_id,
         )
-        return
+        return { sentMessage: false }
       }
     }
 
@@ -132,14 +139,15 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
 
     if (error) {
       console.error('[automations] fetch failed:', error)
-      return
+      return { sentMessage: false }
     }
-    if (!automations || automations.length === 0) return
+    if (!automations || automations.length === 0) return { sentMessage: false }
 
     for (const automation of automations as Automation[]) {
       if (!triggerMatches(automation, input.context)) continue
       try {
-        await executeAutomation(automation, input)
+        const res = await executeAutomation(automation, input)
+        if (res.sentMessage) sentMessage = true
       } catch (err) {
         console.error('[automations] execute failed:', automation.id, err)
       }
@@ -147,6 +155,7 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
   } catch (err) {
     console.error('[automations] dispatch failed:', err)
   }
+  return { sentMessage }
 }
 
 /**
@@ -417,7 +426,10 @@ export async function requeueStalledExecutions(now: Date = new Date()): Promise<
 // Internal execution
 // ------------------------------------------------------------
 
-async function executeAutomation(automation: Automation, input: DispatchInput) {
+async function executeAutomation(
+  automation: Automation,
+  input: DispatchInput,
+): Promise<AutomationDispatchResult> {
   const db = supabaseAdmin()
 
   const { data: log, error: logErr } = await db
@@ -448,8 +460,10 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
 
   if (logErr || !log) {
     console.error('[automations] cannot create log:', logErr)
-    return
+    return { sentMessage: false }
   }
+
+  const tracker: AutomationDispatchResult = { sentMessage: false }
 
   await executeStepsFrom({
     automation,
@@ -460,6 +474,7 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
     startPosition: 0,
     logId: log.id,
     triggerEvent: input.triggerType,
+    tracker,
   })
 
   // Atomic counter update via the SQL function from migration 007.
@@ -472,6 +487,8 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
   if (rpcErr) {
     console.error('[automations] increment counter failed:', rpcErr)
   }
+
+  return tracker
 }
 
 interface ExecuteArgs {
@@ -483,6 +500,7 @@ interface ExecuteArgs {
   startPosition: number
   logId: string | null
   triggerEvent: string
+  tracker?: AutomationDispatchResult
 }
 
 /**
@@ -598,6 +616,15 @@ async function executeStepsFrom(args: ExecuteArgs): Promise<ScopeOutcome> {
       }
 
       const detail = await runStep(step, args)
+      if (
+        args.tracker &&
+        (step.step_type === 'send_message' ||
+          step.step_type === 'send_buttons' ||
+          step.step_type === 'send_list' ||
+          step.step_type === 'send_template')
+      ) {
+        args.tracker.sentMessage = true
+      }
       if (waitsForReply(step)) {
         await parkForReply(step, args)
         results.push({
@@ -855,7 +882,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         return `tag ${cfg.tag_id} added; tag_added dispatch skipped at depth ${depth}`
       }
 
-      await runAutomationsForTrigger({
+      const chained = await runAutomationsForTrigger({
         accountId: args.automation.account_id,
         triggerType: 'tag_added',
         contactId: args.contactId,
@@ -868,6 +895,9 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
           },
         },
       })
+      if (chained.sentMessage && args.tracker) {
+        args.tracker.sentMessage = true
+      }
       return `tag ${cfg.tag_id} added and tag_added dispatched`
     }
 
@@ -1186,6 +1216,38 @@ async function evaluateCondition(cfg: ConditionStepConfig, args: ExecuteArgs): P
     }
     case 'time_of_day':
       return isWithinTimeWindow(cfg.operand, new Date(), cfg.timezone)
+    case 'no_inbound_reply': {
+      const hours = Number(cfg.operand)
+      if (!Number.isFinite(hours) || hours <= 0) return false
+
+      let conv: { last_inbound_at?: string | null; status?: string | null } | null = null
+      if (args.context.conversation_id) {
+        const { data } = await db
+          .from('conversations')
+          .select('last_inbound_at, status')
+          .eq('id', args.context.conversation_id)
+          .eq('account_id', args.automation.account_id)
+          .maybeSingle()
+        conv = data as { last_inbound_at?: string | null; status?: string | null } | null
+      } else if (args.contactId) {
+        const { data: rows } = await db
+          .from('conversations')
+          .select('last_inbound_at, status')
+          .eq('contact_id', args.contactId)
+          .eq('account_id', args.automation.account_id)
+          .order('created_at', { ascending: true })
+          .limit(1)
+        conv =
+          ((rows as Array<{ last_inbound_at?: string | null; status?: string | null }> | null)?.[0]) ??
+          null
+      }
+
+      if (!conv || conv.status === 'closed') return false
+      if (!conv.last_inbound_at) return true
+      const lastInboundMs = Date.parse(conv.last_inbound_at)
+      if (!Number.isFinite(lastInboundMs)) return false
+      return Date.now() - lastInboundMs >= hours * 3_600_000
+    }
     default:
       return false
   }

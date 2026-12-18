@@ -128,6 +128,14 @@ function validateOne(step: StepLike, path: string, issues: ValidationIssue[]): v
       }
       if (c.subject !== 'message_content' && !nonEmpty(c.operand)) {
         issues.push({ path: `${path}.operand`, message: t('conditionOperandRequired') })
+      } else if (c.subject === 'no_inbound_reply') {
+        const hours = Number(String(c.operand).trim())
+        if (!Number.isFinite(hours) || hours <= 0) {
+          issues.push({
+            path: `${path}.operand`,
+            message: 'operand must be a positive number of hours',
+          })
+        }
       }
       if (
         (c.subject === 'message_content' || c.subject === 'contact_field') &&

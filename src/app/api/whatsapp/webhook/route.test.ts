@@ -1241,3 +1241,17 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     expect(h.state.firstInboundClaims).toBe(0)
   })
 })
+
+describe('inbound webhook: AI auto-reply vs outbound automation', () => {
+  it('skips AI auto-reply when a triggered automation already sent a message', async () => {
+    h.runAutomationsForTrigger.mockResolvedValueOnce({ sentMessage: true })
+    await runWebhook()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('runs AI auto-reply when triggered automations sent no message', async () => {
+    h.runAutomationsForTrigger.mockResolvedValue({ sentMessage: false })
+    await runWebhook()
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+})

@@ -912,8 +912,9 @@ async function processMessage(
   // logging zero steps. `runAutomationsForTrigger` owns its own try/catch
   // and never throws; the `.catch` is belt-and-braces so one trigger
   // type's failure can't skip the rest of the loop.
+  let automationSentMessage = false
   for (const triggerType of automationTriggers) {
-    await runAutomationsForTrigger({
+    const res = await runAutomationsForTrigger({
       accountId,
       triggerType,
       contactId: contactRecord.id,
@@ -924,16 +925,21 @@ async function processMessage(
         // trigger's exact-id match.
         interactive_reply_id: interactiveReplyId ?? undefined,
       },
-    }).catch((err) => console.error('[automations] dispatch failed:', err))
+    }).catch((err) => {
+      console.error('[automations] dispatch failed:', err)
+      return undefined
+    })
+    if (res?.sentMessage) automationSentMessage = true
   }
 
   // AI auto-reply. Runs for inbound messages (including unconsumed
-  // interactive button/list taps) that neither a deterministic flow nor
-  // a waiting automation claimed (`!contentConsumed`), and only when the
+  // interactive button/list taps) that neither a deterministic flow,
+  // a waiting automation, nor a triggered outbound automation handled
+  // (`!contentConsumed && !automationSentMessage`), and only when the
   // account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && inboundText.trim()) {
+  if (!contentConsumed && !automationSentMessage && inboundText.trim()) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,

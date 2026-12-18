@@ -322,4 +322,26 @@ describe("validateTriggerForActivation", () => {
   it("does not flag unknown trigger types (handled elsewhere)", () => {
     expect(validateTriggerForActivation("some_future_trigger", {})).toEqual([]);
   });
+
+  it("validates no_inbound_reply condition operand as a positive number of hours", () => {
+    expect(
+      validateStepsForActivation([
+        {
+          step_type: "condition",
+          step_config: { subject: "no_inbound_reply", operand: "24" },
+        },
+      ]),
+    ).toEqual([]);
+
+    for (const badOperand of ["", "0", "-5", "abc"]) {
+      const issues = validateStepsForActivation([
+        {
+          step_type: "condition",
+          step_config: { subject: "no_inbound_reply", operand: badOperand },
+        },
+      ]);
+      expect(issues.length).toBeGreaterThan(0);
+      expect(issues[0].path).toContain("operand");
+    }
+  });
 });

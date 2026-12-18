@@ -1277,4 +1277,147 @@ describe("wait_for_reply", () => {
       );
     });
   });
+
+  describe("runAutomationsForTrigger sentMessage tracking", () => {
+    it("returns { sentMessage: true } when a send_message or send_template step succeeds", async () => {
+      h.state.owned = { id: "contact-1" };
+      h.state.ownedConversation = { id: "conv1" };
+      h.state.automations = [
+        {
+          id: "a1",
+          account_id: ACCOUNT,
+          user_id: "user-1",
+          name: "Reply",
+          trigger_type: "new_message_received",
+          trigger_config: {},
+          is_active: true,
+        },
+      ];
+      h.state.steps = [step("s1", "send_message", 0, say("Hello!"))];
+
+      const res1 = await runAutomationsForTrigger({
+        accountId: ACCOUNT,
+        triggerType: "new_message_received",
+        contactId: "contact-1",
+        context: { message_text: "hi", conversation_id: "conv1" },
+      });
+      expect(res1).toEqual({ sentMessage: true });
+
+      h.state.steps = [
+        step("s2", "send_template", 0, {
+          template_name: "reachout_template",
+          language: "en_US",
+        }),
+      ];
+      const res2 = await runAutomationsForTrigger({
+        accountId: ACCOUNT,
+        triggerType: "new_message_received",
+        contactId: "contact-1",
+        context: { message_text: "hi", conversation_id: "conv1" },
+      });
+      expect(res2).toEqual({ sentMessage: true });
+    });
+
+    it("returns { sentMessage: false } when only silent steps run", async () => {
+      h.state.owned = { id: "contact-1" };
+      h.state.ownedConversation = { id: "conv1" };
+      h.state.automations = [
+        {
+          id: "a1",
+          account_id: ACCOUNT,
+          user_id: "user-1",
+          name: "Tag only",
+          trigger_type: "new_message_received",
+          trigger_config: {},
+          is_active: true,
+        },
+      ];
+      h.state.steps = [step("s1", "add_tag", 0, { tag_id: "tag-1" })];
+
+      const res = await runAutomationsForTrigger({
+        accountId: ACCOUNT,
+        triggerType: "new_message_received",
+        contactId: "contact-1",
+        context: { message_text: "hi", conversation_id: "conv1" },
+      });
+      expect(res).toEqual({ sentMessage: false });
+    });
+  });
+
+  describe("no_inbound_reply condition", () => {
+    it("returns true when last_inbound_at is older than the configured hours on an open/pending conversation", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+      try {
+        h.state.ownedConversation = {
+          id: "conv1",
+          last_inbound_at: "2026-12-17T10:00:00Z", // 26h ago
+          status: "open",
+        } as { id: string } & Record<string, unknown>;
+        h.state.steps = [
+          step("cond", "condition", 0, {
+            subject: "no_inbound_reply",
+            operand: "24",
+          }),
+          step("yes1", "send_message", 0, say("follow_up"), { id: "cond", branch: "yes" }),
+          step("no1", "send_message", 0, say("skip"), { id: "cond", branch: "no" }),
+        ];
+
+        await trigger("hi");
+        expect(sentTexts()).toEqual(["follow_up"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("returns false when last_inbound_at is more recent than the configured hours", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+      try {
+        h.state.ownedConversation = {
+          id: "conv1",
+          last_inbound_at: "2026-12-18T06:00:00Z", // 6h ago
+          status: "pending",
+        } as { id: string } & Record<string, unknown>;
+        h.state.steps = [
+          step("cond", "condition", 0, {
+            subject: "no_inbound_reply",
+            operand: "24",
+          }),
+          step("yes1", "send_message", 0, say("follow_up"), { id: "cond", branch: "yes" }),
+          step("no1", "send_message", 0, say("skip"), { id: "cond", branch: "no" }),
+        ];
+
+        await trigger("hi");
+        expect(sentTexts()).toEqual(["skip"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("returns false when the conversation status is closed", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+      try {
+        h.state.ownedConversation = {
+          id: "conv1",
+          last_inbound_at: "2026-12-16T00:00:00Z", // 60h ago
+          status: "closed",
+        } as { id: string } & Record<string, unknown>;
+        h.state.steps = [
+          step("cond", "condition", 0, {
+            subject: "no_inbound_reply",
+            operand: "24",
+          }),
+          step("yes1", "send_message", 0, say("follow_up"), { id: "cond", branch: "yes" }),
+          step("no1", "send_message", 0, say("skip"), { id: "cond", branch: "no" }),
+        ];
+
+        await trigger("hi");
+        expect(sentTexts()).toEqual(["skip"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

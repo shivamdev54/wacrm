@@ -1392,14 +1392,19 @@ function ConditionEditor({
           <option value="contact_field">{t("config.subjects.contact_field")}</option>
           <option value="message_content">{t("config.subjects.message_content")}</option>
           <option value="time_of_day">{t("config.subjects.time_of_day")}</option>
+          <option value="no_inbound_reply">{t("config.subjects.no_inbound_reply")}</option>
         </select>
       </FieldBlock>
       {subject !== "message_content" && (
         <FieldBlock label={t("config.operandLabel")}>
           <Input
+            type={subject === "no_inbound_reply" ? "number" : "text"}
+            min={subject === "no_inbound_reply" ? 1 : undefined}
             placeholder={
               subject === "time_of_day"
                 ? t("config.placeholderTime")
+                : subject === "no_inbound_reply"
+                ? t("config.placeholderNoReply")
                 : subject === "contact_field"
                 ? t("config.placeholderContact")
                 : subject === "tag_presence"
@@ -1696,7 +1701,13 @@ function previewFor(
     }
     case "condition": {
       const subject = String(step.step_config.subject ?? "?")
-      const label = ["tag_presence", "contact_field", "message_content", "time_of_day"].includes(subject)
+      const label = [
+        "tag_presence",
+        "contact_field",
+        "message_content",
+        "time_of_day",
+        "no_inbound_reply",
+      ].includes(subject)
         ? t(`config.subjects.${subject}`)
         : subject
       return t("preview.when", { subject: label })
