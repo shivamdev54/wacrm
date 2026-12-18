@@ -104,13 +104,14 @@ function parseButtons(metaButtons: MetaButton[] | undefined): TemplateButton[] {
         })
         break
       case 'COPY_CODE':
+      case 'OTP':
         out.push({
           type: 'COPY_CODE',
-          text: b.text,
+          text: b.text || 'Copy code',
           example: Array.isArray(b.example) ? b.example[0] ?? '' : b.example ?? '',
         })
         break
-      // OTP, FLOW, etc — out of scope for v1; drop silently.
+      // FLOW, etc — out of scope for v1; drop silently.
     }
   }
   return out

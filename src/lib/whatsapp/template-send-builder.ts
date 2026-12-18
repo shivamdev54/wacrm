@@ -187,6 +187,8 @@ function buildButtonComponent(
   button: TemplateButton,
   index: number,
   override: string | undefined,
+  isAuthentication = false,
+  bodyFirstParam?: string,
 ): MetaSendComponent | null {
   if (!buttonNeedsSendParam(button, override)) return null;
 
@@ -207,6 +209,18 @@ function buildButtonComponent(
       };
     }
     case 'COPY_CODE': {
+      if (isAuthentication) {
+        // Meta Cloud API Authentication templates with a Copy Code / OTP
+        // button expect sub_type='url' with a text parameter carrying the
+        // one-time code (buttonParams[index] -> body[0] -> example).
+        const code = override?.trim() || bodyFirstParam?.trim() || button.example;
+        return {
+          type: 'button',
+          sub_type: 'url',
+          index: String(index),
+          parameters: [{ type: 'text', text: code }],
+        };
+      }
       const code = override?.trim() || button.example;
       return {
         type: 'button',
@@ -247,9 +261,19 @@ export function buildSendComponents(
   const body = buildBodyComponent(template, params);
   if (body) out.push(body);
   if (template.buttons?.length) {
+    const isAuthentication =
+      typeof template.category === 'string' &&
+      template.category.toLowerCase() === 'authentication';
+    const bodyFirstParam = params.body?.[0];
     template.buttons.forEach((btn, i) => {
       const override = params.buttonParams?.[i];
-      const component = buildButtonComponent(btn, i, override);
+      const component = buildButtonComponent(
+        btn,
+        i,
+        override,
+        isAuthentication,
+        bodyFirstParam,
+      );
       if (component) out.push(component);
     });
   }

@@ -312,4 +312,46 @@ describe('buildSendComponents — named variables', () => {
       parameters: [{ type: 'text', parameter_name: 'first_name', text: 'Sam' }],
     });
   });
+
+  it('emits sub_type url with text parameter for Authentication COPY_CODE buttons', () => {
+    const components = buildSendComponents(
+      row({
+        name: 'login_template',
+        category: 'Authentication',
+        language: 'en',
+        body_text: '*{{1}}* is your verification code.',
+        buttons: [{ type: 'COPY_CODE', text: 'Copy code', example: '123456' }],
+      }),
+      { body: ['849201'] },
+    );
+    expect(components).toEqual([
+      { type: 'body', parameters: [{ type: 'text', text: '849201' }] },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: '849201' }],
+      },
+    ]);
+  });
+
+  it('keeps Marketing COPY_CODE buttons emitting sub_type copy_code with coupon_code', () => {
+    const components = buildSendComponents(
+      row({
+        name: 'promo_offer',
+        category: 'Marketing',
+        body_text: 'Use this code at checkout!',
+        buttons: [{ type: 'COPY_CODE', text: 'Copy code', example: 'SAVE20' }],
+      }),
+      { buttonParams: { 0: 'VIP50' } },
+    );
+    expect(components).toEqual([
+      {
+        type: 'button',
+        sub_type: 'copy_code',
+        index: '0',
+        parameters: [{ type: 'coupon_code', coupon_code: 'VIP50' }],
+      },
+    ]);
+  });
 });

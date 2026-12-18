@@ -34,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { useTranslations } from 'next-intl';
 import { Card, CardContent } from '@/components/ui/card';
 import { SettingsPanelHead } from './settings-panel-head';
+import { OtpTestCard } from './otp-test-card';
 import {
   Dialog,
   DialogContent,
@@ -553,7 +554,8 @@ export function TemplateManager() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-3 xl:grid-cols-2">
+        <>
+          <div className="grid gap-3 xl:grid-cols-2">
           {templates.map((template) => {
             const statusKey = template.status || 'DRAFT';
             const status = templateStatusConfig[statusKey];
@@ -663,7 +665,9 @@ export function TemplateManager() {
               </Card>
             );
           })}
-        </div>
+          </div>
+          <OtpTestCard templates={templates} />
+        </>
       )}
 
       <Dialog
