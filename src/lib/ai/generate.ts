@@ -57,8 +57,8 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
   return parseGeneration(result.text, result.usage)
 }
 
-const LEAD_JSON_SENTINEL_RE = /\[\[CREATE_LEAD:(\{[^\r\n]*\})\]\]/g
-const LEAD_FALLBACK_SENTINEL_RE = /\[\[CREATE_LEAD:[^\r\n]*?\]\]/g
+const LEAD_JSON_SENTINEL_RE = /\[\[CREATE_LEAD:\s*(\{[\s\S]*?\})\s*\}?\s*\]\]?/g
+const LEAD_FALLBACK_SENTINEL_RE = /\[\[CREATE_LEAD:[\s\S]*?(?:\]\]?|$)/g
 
 function trimOptional(val: unknown, max: number): string | undefined {
   if (typeof val !== 'string') return undefined
@@ -82,6 +82,13 @@ function parseNumericBudget(raw: unknown): number {
   return 0
 }
 
+function parseLeadAction(raw: unknown): 'new' | 'update' | undefined {
+  if (typeof raw !== 'string') return undefined
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === 'new' || normalized === 'update') return normalized
+  return undefined
+}
+
 function parseLeadPayload(jsonRaw: string): LeadCapturePayload | null {
   try {
     const parsed = JSON.parse(jsonRaw.trim()) as Record<string, unknown>
@@ -89,10 +96,12 @@ function parseLeadPayload(jsonRaw: string): LeadCapturePayload | null {
     const title = trimOptional(parsed.title, 200)
     if (!title) return null
 
+    const action = parseLeadAction(parsed.action)
     const value = parseNumericBudget(parsed.value)
 
     return {
       title,
+      ...(action ? { action } : {}),
       value,
       ...(trimOptional(parsed.name, 120) ? { name: trimOptional(parsed.name, 120) } : {}),
       ...(trimOptional(parsed.email, 200) ? { email: trimOptional(parsed.email, 200) } : {}),

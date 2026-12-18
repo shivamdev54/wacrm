@@ -125,6 +125,68 @@ describe('parseGeneration', () => {
       usage: null,
     })
   })
+
+  it('parses action new/update case-insensitively and ignores invalid actions', () => {
+    expect(
+      parseGeneration('Ok!\n[[CREATE_LEAD:{"action":"NEW","title":"Ad Deal","value":4500}]]'),
+    ).toEqual({
+      text: 'Ok!',
+      handoff: false,
+      lead: { action: 'new', title: 'Ad Deal', value: 4500 },
+      usage: null,
+    })
+
+    expect(
+      parseGeneration('Updated!\n[[CREATE_LEAD:{"action":"Update","title":"Bot Deal","value":6500}]]'),
+    ).toEqual({
+      text: 'Updated!',
+      handoff: false,
+      lead: { action: 'update', title: 'Bot Deal', value: 6500 },
+      usage: null,
+    })
+
+    expect(
+      parseGeneration('Sure!\n[[CREATE_LEAD:{"action":"delete","title":"Other","value":100}]]'),
+    ).toEqual({
+      text: 'Sure!',
+      handoff: false,
+      lead: { title: 'Other', value: 100 },
+      usage: null,
+    })
+  })
+
+  it('parses and strips CREATE_LEAD sentinels spanning multiple lines', () => {
+    const raw =
+      'Thanks, Shiv! Our team will reach out shortly.[[CREATE_LEAD:\n{"action":"new","title":"Custom eCommerce website","value":12000,"company":"Acme Corp"}]]'
+    expect(parseGeneration(raw)).toEqual({
+      text: 'Thanks, Shiv! Our team will reach out shortly.',
+      handoff: false,
+      lead: {
+        action: 'new',
+        title: 'Custom eCommerce website',
+        value: 12000,
+        company: 'Acme Corp',
+      },
+      usage: null,
+    })
+  })
+
+  it('parses and strips CREATE_LEAD when the model typos closing }}] instead of }]]', () => {
+    const raw =
+      'Sure, Shiv! Our team will reach out shortly.[[CREATE_LEAD:{"action":"new","title":"SEO marketing","value":9000,"company":"Acme Corp","notes":"Interested in SEO marketing for Acme Corp, budget INR 9000"}}]'
+    expect(parseGeneration(raw)).toEqual({
+      text: 'Sure, Shiv! Our team will reach out shortly.',
+      handoff: false,
+      lead: {
+        action: 'new',
+        title: 'SEO marketing',
+        value: 9000,
+        company: 'Acme Corp',
+        notes: 'Interested in SEO marketing for Acme Corp, budget INR 9000',
+      },
+      usage: null,
+    })
+  })
 })
 
 describe('generateReply — OpenAI', () => {

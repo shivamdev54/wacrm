@@ -9,6 +9,92 @@ export interface CaptureLeadArgs {
   lead: LeadCapturePayload
 }
 
+export interface OpenDealRow {
+  id: string
+  title: string
+  value?: number | null
+  notes?: string | null
+  created_at?: string | null
+}
+
+const FILLER_WORDS = new Set([
+  'service',
+  'services',
+  'project',
+  'inquiry',
+  'lead',
+  'deal',
+  'request',
+  'quote',
+  'proposal',
+  'for',
+  'the',
+  'and',
+  'of',
+  'with',
+  'a',
+  'an',
+])
+
+function extractServiceTokens(title: string, company?: string): string[] {
+  let core = title.trim()
+  const suffixMatch = core.match(/^(.+?)\s+(?:-|–|\|)\s+.+$/)
+  if (suffixMatch) {
+    core = suffixMatch[1]
+  }
+  core = core.toLowerCase()
+  if (company && company.trim()) {
+    const escaped = company
+      .trim()
+      .toLowerCase()
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    core = core.replace(new RegExp(`\\b${escaped}\\b`, 'g'), ' ')
+  }
+  const words = core
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && !FILLER_WORDS.has(w))
+  return words
+}
+
+/**
+ * Find an existing open deal on the conversation whose service core
+ * matches `incomingTitle` (ignoring trailing company suffixes and
+ * generic filler words).
+ */
+export function findMatchingOpenDeal(
+  openDeals: OpenDealRow[],
+  incomingTitle: string,
+  company?: string,
+): OpenDealRow | null {
+  const incomingTokens = extractServiceTokens(incomingTitle, company)
+  if (incomingTokens.length === 0) return null
+
+  const incomingSet = new Set(incomingTokens)
+  const incomingKey = incomingTokens.join(' ')
+
+  for (const deal of openDeals) {
+    const dealTokens = extractServiceTokens(deal.title, company)
+    if (dealTokens.length === 0) continue
+
+    if (dealTokens.join(' ') === incomingKey) {
+      return deal
+    }
+
+    const dealSet = new Set(dealTokens)
+    let overlap = 0
+    for (const token of incomingSet) {
+      if (dealSet.has(token)) overlap += 1
+    }
+    const minSize = Math.min(incomingSet.size, dealSet.size)
+    if (overlap >= 1 && overlap / minSize >= 0.5) {
+      return deal
+    }
+  }
+
+  return null
+}
+
 /**
  * Best-effort CRM lead capture triggered when the auto-reply LLM emits
  * `[[CREATE_LEAD:...]]`.
@@ -17,8 +103,9 @@ export interface CaptureLeadArgs {
  *    `company`) without overwriting existing human-entered values.
  * 2. Applies the account's `lead` tag (if one exists) without firing
  *    `tag_added` automations to avoid duplicate deals.
- * 3. Creates one `open` Deal in the first stage of the account's first
- *    Pipeline if no open deal already exists for this conversation.
+ * 3. Supports multiple distinct open deals per conversation: updates the
+ *    matching service deal (or most recent open deal on `action: 'update'`),
+ *    or inserts a new `open` Deal when a brand-new service is requested.
  *
  * Never throws — a CRM write error must never block the WhatsApp reply.
  */
@@ -32,18 +119,21 @@ export async function captureAiLead(
     await enrichContactFromLead(db, accountId, contactId, lead)
     await applyLeadTagIfPresent(db, accountId, contactId)
 
-    // Single open deal per conversation: update its value/notes on revisions
-    // rather than creating duplicate open deals.
-    const { data: existingDeal } = await db
+    const { data: openDealsRaw } = await db
       .from('deals')
-      .select('id, value, notes')
+      .select('id, title, value, notes, created_at')
       .eq('account_id', accountId)
       .eq('conversation_id', conversationId)
       .eq('status', 'open')
-      .limit(1)
-      .maybeSingle()
+      .order('created_at', { ascending: false })
 
-    if (existingDeal) {
+    const openDeals = (openDealsRaw ?? []) as OpenDealRow[]
+    const matchedDeal = findMatchingOpenDeal(openDeals, lead.title, lead.company)
+    const targetDeal =
+      matchedDeal ??
+      (lead.action === 'update' && openDeals.length > 0 ? openDeals[0] : null)
+
+    if (targetDeal) {
       const dealPatch: Record<string, unknown> = {}
       if (typeof lead.value === 'number' && Number.isFinite(lead.value) && lead.value > 0) {
         dealPatch.value = lead.value
@@ -58,7 +148,7 @@ export async function captureAiLead(
       const { error: updateErr } = await db
         .from('deals')
         .update({ ...dealPatch, updated_at: new Date().toISOString() })
-        .eq('id', existingDeal.id)
+        .eq('id', targetDeal.id)
         .eq('account_id', accountId)
 
       if (updateErr) {

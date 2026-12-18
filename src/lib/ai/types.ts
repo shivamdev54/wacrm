@@ -59,6 +59,7 @@ export interface ProviderResult {
 /** Structured lead/deal data emitted by the model in auto-reply mode. */
 export interface LeadCapturePayload {
   title: string
+  action?: 'new' | 'update'
   value?: number
   name?: string
   email?: string
