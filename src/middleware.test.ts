@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { NextRequest } from "next/server";
 
 // --- Scenario knobs the mock reads -----------------------------------------
-// `mockUser`         — what getUser() resolves to (a refreshed session ⇒ user,
-//                      or null for the logged-out path).
-// `refreshedCookies` — cookies Supabase writes via setAll() during getUser(),
+// `mockUser`         — what getClaims() resolves to (a refreshed session ⇒
+//                      { sub: mockUser.id }, or null for the logged-out path).
+// `refreshedCookies` — cookies Supabase writes via setAll() during getClaims(),
 //                      i.e. the freshly *rotated* auth token. The whole point
 //                      of the test is that these must survive onto whatever
 //                      response the middleware returns — including redirects.
@@ -16,6 +16,7 @@ let refreshedCookies: Array<{
   value: string;
   options: Record<string, unknown>;
 }> = [];
+const getClaimsMock = vi.fn();
 
 vi.mock("@supabase/ssr", () => ({
   createServerClient: (
@@ -27,11 +28,12 @@ vi.mock("@supabase/ssr", () => ({
   ) => ({
     auth: {
       // Mirrors real auth-js: an expired access token is transparently
-      // refreshed inside getUser(), which rotates the refresh token and
+      // refreshed inside getClaims(), which rotates the refresh token and
       // pushes the new cookies through setAll() before resolving.
-      getUser: async () => {
+      getClaims: async () => {
+        getClaimsMock();
         if (refreshedCookies.length) opts.cookies.setAll(refreshedCookies);
-        return { data: { user: mockUser } };
+        return { data: { claims: mockUser ? { sub: mockUser.id } : null } };
       },
     },
   }),
@@ -136,5 +138,29 @@ describe("middleware — every dashboard route requires a session", () => {
 
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+});
+
+describe("middleware — machine endpoints bypass session verification", () => {
+  it("bypasses getClaims() and passes through /api/whatsapp/webhook", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/whatsapp/webhook", { method: "POST" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(getClaimsMock).not.toHaveBeenCalled();
+  });
+
+  it("bypasses getClaims() and passes through /api/v1/otp/send", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/v1/otp/send", { method: "POST" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(getClaimsMock).not.toHaveBeenCalled();
   });
 });
