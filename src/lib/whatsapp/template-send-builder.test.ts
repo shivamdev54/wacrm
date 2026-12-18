@@ -354,4 +354,63 @@ describe('buildSendComponents — named variables', () => {
       },
     ]);
   });
+
+  it('falls back to body[0] for Authentication URL buttons containing {{1}}', () => {
+    const components = buildSendComponents(
+      row({
+        name: 'login_template',
+        category: 'Authentication',
+        language: 'en',
+        body_text: '*{{1}}* is your verification code.',
+        buttons: [{ type: 'URL', text: 'Copy code', url: 'https://www.whatsapp.com/otp/code/?otp_type=COPY_CODE&code=otp{{1}}' }],
+      }),
+      { body: ['123456'] },
+    );
+    expect(components).toEqual([
+      { type: 'body', parameters: [{ type: 'text', text: '123456' }] },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: '123456' }],
+      },
+    ]);
+  });
+
+  it('prefers explicit buttonParams[0] override over body[0] on Authentication URL buttons', () => {
+    const components = buildSendComponents(
+      row({
+        name: 'login_template',
+        category: 'Authentication',
+        language: 'en',
+        body_text: '*{{1}}* is your verification code.',
+        buttons: [{ type: 'URL', text: 'Copy code', url: 'https://www.whatsapp.com/otp/code/?code=otp{{1}}' }],
+      }),
+      { body: ['123456'], buttonParams: { 0: '999888' } },
+    );
+    expect(components).toEqual([
+      { type: 'body', parameters: [{ type: 'text', text: '123456' }] },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: '999888' }],
+      },
+    ]);
+  });
+
+  it('still throws for non-authentication URL buttons with {{1}} when buttonParams[0] is omitted', () => {
+    for (const category of ['Marketing', 'Utility'] as const) {
+      expect(() =>
+        buildSendComponents(
+          row({
+            category,
+            body_text: 'Hi {{1}}',
+            buttons: [{ type: 'URL', text: 'Track', url: 'https://example.com/{{1}}' }],
+          }),
+          { body: ['123456'] },
+        ),
+      ).toThrow();
+    }
+  });
 });

@@ -196,7 +196,11 @@ function buildButtonComponent(
     case 'URL': {
       // Each URL button is its own component with sub_type=url and
       // the button's index in the template's buttons array.
-      if (!override || !override.trim()) {
+      // Meta-synced Authentication OTP templates often use a URL button
+      // carrying `{{1}}`, so fall back to `body[0]` when no explicit
+      // button override was supplied.
+      const value = override?.trim() || (isAuthentication ? bodyFirstParam?.trim() : undefined);
+      if (!value) {
         throw new Error(
           t('urlButtonParamRequired', { n: index + 1, var: '{{1}}', index }),
         );
@@ -205,7 +209,7 @@ function buildButtonComponent(
         type: 'button',
         sub_type: 'url',
         index: String(index),
-        parameters: [{ type: 'text', text: override }],
+        parameters: [{ type: 'text', text: value }],
       };
     }
     case 'COPY_CODE': {
