@@ -179,7 +179,7 @@ import {
   runAutomationsForTrigger,
   triggerMatches,
 } from "./engine";
-import { engineSendInteractive, engineSendText } from "./meta-send";
+import { engineSendInteractive, engineSendTemplate, engineSendText } from "./meta-send";
 import type { Automation, KeywordMatchTriggerConfig } from "@/types";
 
 const ACCOUNT = "acct-1";
@@ -1221,6 +1221,60 @@ describe("wait_for_reply", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("send_template variables", () => {
+    it("passes static variables in strict numeric order", async () => {
+      h.state.steps = [
+        step("tpl", "send_template", 0, {
+          template_name: "reachout_template",
+          language: "en_US",
+          variables: {
+            "10": "tenth",
+            "2": "second",
+            "1": "first",
+          },
+        }),
+      ];
+
+      await trigger("hi");
+
+      expect(engineSendTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          templateName: "reachout_template",
+          language: "en_US",
+          params: ["first", "second", "tenth"],
+        }),
+      );
+    });
+
+    it("interpolates {{contact.name}} and {{contact.company}} from the contact row", async () => {
+      h.state.owned = {
+        id: "contact-1",
+        name: "  Shivam Patel ",
+        company: "Biz Insights",
+        phone: "+919016750188",
+        email: "shivam@example.com",
+      } as { id: string } & Record<string, unknown>;
+      h.state.steps = [
+        step("tpl", "send_template", 0, {
+          template_name: "reachout_template",
+          language: "en_US",
+          variables: {
+            "1": "{{contact.name}}",
+            "2": "Team {{contact.company}}",
+          },
+        }),
+      ];
+
+      await trigger("hi");
+
+      expect(engineSendTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          params: ["Shivam Patel", "Team Biz Insights"],
+        }),
+      );
     });
   });
 });

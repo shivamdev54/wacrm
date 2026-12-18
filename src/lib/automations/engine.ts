@@ -781,7 +781,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
       // we MUST emit params in strict numeric order. Lexicographic sort
       // of "1", "2", …, "10" yields "1", "10", "2", … which silently
       // scrambles every template with ≥10 variables.
-      const params = cfg.variables
+      const sortedValues = cfg.variables
         ? Object.keys(cfg.variables)
             .sort((a, b) => {
               const na = Number(a)
@@ -795,6 +795,33 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
             })
             .map((k) => String(cfg.variables![k]))
         : []
+
+      let contactValues: Record<string, string> | undefined
+      if (sortedValues.some((v) => /\{\{\s*contact\.\w+\s*\}\}/.test(v))) {
+        const { data: contact } = await db
+          .from('contacts')
+          .select('name, company, phone, email')
+          .eq('id', args.contactId)
+          .eq('account_id', args.automation.account_id)
+          .maybeSingle()
+        const c = contact as {
+          name?: string | null
+          company?: string | null
+          phone?: string | null
+          email?: string | null
+        } | null
+        contactValues = {
+          name: (c?.name ?? '').trim(),
+          company: (c?.company ?? '').trim(),
+          phone: (c?.phone ?? '').trim(),
+          email: (c?.email ?? '').trim(),
+        }
+      }
+
+      const params = sortedValues.map((v) =>
+        interpolate(v, args, contactValues),
+      )
+
       const { whatsapp_message_id } = await engineSendTemplate({
         accountId: args.automation.account_id,
         userId: args.automation.user_id,
@@ -1169,9 +1196,14 @@ function waitMs(cfg: WaitStepConfig): number {
   return Math.max(1_000, cfg.amount * unitMs)
 }
 
-function interpolate(s: string, args: ExecuteArgs): string {
+function interpolate(
+  s: string,
+  args: ExecuteArgs,
+  contact?: Record<string, string>,
+): string {
   return s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
     const [ns, prop] = String(key).split('.')
+    if (ns === 'contact' && prop && contact) return contact[prop] ?? ''
     if (ns === 'message' && prop === 'text') return String(args.context.message_text ?? '')
     if (ns === 'vars' && prop) return String(args.context.vars?.[prop] ?? '')
     return ''
