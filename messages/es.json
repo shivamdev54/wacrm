@@ -348,7 +348,11 @@
       "clearAll": "Limpiar todo",
       "noConversations": "No se encontraron conversaciones",
       "noMessagesYet": "Aún no hay mensajes",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "conversationsSection": "Conversaciones",
+      "contactsSection": "Contactos",
+      "startChat": "Iniciar chat",
+      "startChatFailed": "No se pudo iniciar la conversación"
     },
     "messageThread": {
       "backToConversations": "Volver a las conversaciones",

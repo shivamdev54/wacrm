@@ -7,10 +7,15 @@ import {
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
+import {
+  filterSearchableContacts,
+  mergeConversationIntoList,
+} from "@/lib/inbox/contact-search";
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
-import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X } from "lucide-react";
+import type { Contact, Conversation, ConversationStatus, Tag } from "@/types";
+import { Search, ChevronDown, X, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
 import { getDateLocale } from "@/i18n/date-locale";
@@ -82,6 +87,9 @@ export function ConversationList({
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const [searchedContacts, setSearchedContacts] = useState<Contact[]>([]);
+  const [searchingContacts, setSearchingContacts] = useState(false);
+  const [startingContactId, setStartingContactId] = useState<string | null>(null);
 
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
@@ -182,17 +190,87 @@ export function ConversationList({
     }
 
     if (search.trim()) {
-      const q = search.toLowerCase();
+      const q = search.trim().toLowerCase();
       result = result.filter((c) => {
         const name = c.contact?.name?.toLowerCase() ?? "";
         const phone = c.contact?.phone?.toLowerCase() ?? "";
+        const company = c.contact?.company?.toLowerCase() ?? "";
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
+        return (
+          name.includes(q) ||
+          phone.includes(q) ||
+          company.includes(q) ||
+          lastMsg.includes(q)
+        );
       });
     }
 
     return result;
   }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
+
+  // Debounced contact search when the user types in the Inbox search bar,
+  // surfacing contacts who do not have a conversation yet.
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setSearchedContacts([]);
+      setSearchingContacts(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingContacts(true);
+
+    const timer = window.setTimeout(async () => {
+      const supabase = createClient();
+      const safeQ = trimmed.replace(/[,()%_\\]/g, " ").trim();
+      const digitsOnly = trimmed.replace(/\D/g, "");
+      const clauses: string[] = [];
+      if (safeQ) {
+        clauses.push(
+          `name.ilike.%${safeQ}%`,
+          `company.ilike.%${safeQ}%`,
+          `phone.ilike.%${safeQ}%`,
+        );
+      }
+      if (digitsOnly.length >= 2 && digitsOnly !== safeQ) {
+        clauses.push(`phone.ilike.%${digitsOnly}%`);
+      }
+
+      if (clauses.length === 0) {
+        if (!cancelled) {
+          setSearchedContacts([]);
+          setSearchingContacts(false);
+        }
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("contacts")
+        .select("*")
+        .or(clauses.join(","))
+        .limit(15);
+
+      if (cancelled) return;
+      if (error) {
+        console.error("Failed to search contacts:", error.message);
+        setSearchedContacts([]);
+      } else {
+        setSearchedContacts((data as Contact[]) ?? []);
+      }
+      setSearchingContacts(false);
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
+
+  const matchingContacts = useMemo(
+    () => filterSearchableContacts(searchedContacts, conversations, search),
+    [searchedContacts, conversations, search],
+  );
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -219,6 +297,40 @@ export function ConversationList({
       onSelect(conv);
     },
     [onSelect]
+  );
+
+  const handleSelectContact = useCallback(
+    async (contact: Contact) => {
+      if (startingContactId) return;
+      setStartingContactId(contact.id);
+      try {
+        const res = await fetch(`/api/contacts/${contact.id}/conversation`, {
+          method: "POST",
+        });
+        const json = (await res.json().catch(() => null)) as {
+          conversation?: Conversation;
+          error?: string;
+        } | null;
+
+        if (!res.ok || !json?.conversation) {
+          toast.error(json?.error || t("startChatFailed"));
+          return;
+        }
+
+        const conv = json.conversation;
+        onConversationsLoadedRef.current(
+          mergeConversationIntoList(conversations, conv)
+        );
+        setSearch("");
+        setSearchedContacts([]);
+        onSelect(conv);
+      } catch {
+        toast.error(t("startChatFailed"));
+      } finally {
+        setStartingContactId(null);
+      }
+    },
+    [startingContactId, conversations, onSelect, t]
   );
 
   const activeFilter = FILTER_OPTIONS.find((o) => o.value === filter);
@@ -405,21 +517,107 @@ export function ConversationList({
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
-          </div>
+        ) : !search.trim() ? (
+          filtered.length === 0 ? (
+            <div className="px-4 py-12 text-center">
+              <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              {filtered.map((conv) => (
+                <ConversationItem
+                  key={conv.id}
+                  conversation={conv}
+                  isActive={conv.id === activeConversationId}
+                  onSelect={handleSelect}
+                  t={t}
+                />
+              ))}
+            </div>
+          )
+        ) : filtered.length === 0 && matchingContacts.length === 0 ? (
+          searchingContacts ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+          ) : (
+            <div className="px-4 py-12 text-center">
+              <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
+            </div>
+          )
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
-              <ConversationItem
-                key={conv.id}
-                conversation={conv}
-                isActive={conv.id === activeConversationId}
-                onSelect={handleSelect}
-                t={t}
-              />
-            ))}
+            {filtered.length > 0 && (
+              <>
+                <div className="px-3 pt-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t("conversationsSection")}
+                </div>
+                {filtered.map((conv) => (
+                  <ConversationItem
+                    key={conv.id}
+                    conversation={conv}
+                    isActive={conv.id === activeConversationId}
+                    onSelect={handleSelect}
+                    t={t}
+                  />
+                ))}
+              </>
+            )}
+
+            {matchingContacts.length > 0 && (
+              <>
+                <div className="px-3 pt-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t("contactsSection")}
+                </div>
+                {matchingContacts.map((contact) => {
+                  const displayName = contact.name || contact.phone || t("unknown");
+                  const initials = displayName.charAt(0).toUpperCase();
+                  const subtitle = contact.company
+                    ? `${contact.phone} · ${contact.company}`
+                    : contact.phone;
+                  const isStarting = startingContactId === contact.id;
+                  return (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      onClick={() => handleSelectContact(contact)}
+                      disabled={Boolean(startingContactId)}
+                      className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 disabled:opacity-60"
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
+                        {contact.avatar_url ? (
+                          <img
+                            src={contact.avatar_url}
+                            alt={displayName}
+                            className="h-10 w-10 rounded-full object-cover"
+                          />
+                        ) : (
+                          initials
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {displayName}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary">
+                            {isStarting && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            {t("startChat")}
+                          </span>
+                        </div>
+                        {subtitle && (
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {subtitle}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </div>
         )}
       </ScrollArea>
