@@ -499,8 +499,20 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
       (call) => (call[0] as { triggerType: string }).triggerType,
     )
     expect(triggers).toContain('interactive_reply')
-    // The AI auto-reply must stay out of it — a button tap is not a
-    // free-text question.
+    // Unconsumed button taps (consumed: false, resumeAwaitingReply: false)
+    // fall through to AI auto-reply so customers aren't left in silence.
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inboundMessageId: 'wamid.BTN1',
+      }),
+    )
+  })
+
+  it('suppresses AI auto-reply when flows consume a button tap', async () => {
+    h.dispatchInboundToFlows.mockResolvedValueOnce({ consumed: true })
+
+    await runWebhook(templateButtonTap)
+
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
   })
 
