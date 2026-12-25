@@ -9,6 +9,7 @@
 // ============================================================
 
 import type { EmailOtpType } from '@supabase/supabase-js';
+import { withBasePath } from '@/lib/base-path';
 
 /** Where a link lands when it carries no usable `next`. */
 export const DEFAULT_NEXT_PATH = '/dashboard';
@@ -136,7 +137,7 @@ export function relativeRedirect(location: string): Response {
   return new Response(null, {
     status: 303,
     headers: {
-      Location: location,
+      Location: withBasePath(location),
       // A callback that just minted (or failed to mint) a session must
       // never be served from a cache.
       'Cache-Control': 'no-store',

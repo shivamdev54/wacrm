@@ -21,6 +21,8 @@
  * object URL keeps its blob's data alive by itself.
  */
 
+import { withBasePath } from "@/lib/base-path";
+
 /** Prefix of the auth-gated proxy — these need a credentialed fetch. */
 const PROXY_PREFIX = "/api/whatsapp/media/";
 
@@ -41,7 +43,8 @@ const inFlight = new Map<string, Promise<Blob>>();
 /** Minimal `fetch` shape — injectable so the cache is testable. */
 export type MediaFetch = (url: string) => Promise<Response>;
 
-const defaultFetch: MediaFetch = (url) => fetch(url);
+const defaultFetch: MediaFetch = (url) =>
+  fetch(isProxiedMediaUrl(url) ? withBasePath(url) : url);
 
 /**
  * The request completed and the server refused it — a 401 on inbound media

@@ -18,6 +18,7 @@ import {
   type DeliveryLeaseResult,
 } from '@/lib/whatsapp/broadcast-delivery-lease';
 import { fetchAllInChunks, fetchAllPages } from '@/lib/supabase/paged-query';
+import { withBasePath } from '@/lib/base-path';
 import { BroadcastRecipient, Contact, MessageTemplate } from '@/types';
 import { getT } from '@/lib/i18n/translate';
 
@@ -494,7 +495,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           // batchRetryDelayMs for why nothing else can be.
           let data: { error?: string; results?: BroadcastApiResult[] } = {};
           for (let attempt = 1; ; attempt++) {
-            const res = await fetch('/api/whatsapp/broadcast', {
+            const res = await fetch(withBasePath('/api/whatsapp/broadcast'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

@@ -27,6 +27,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
+import { withBasePath } from '@/lib/base-path';
 import {
   AlertTriangle,
   CheckCircle,
@@ -105,7 +106,7 @@ export default function JoinPage() {
     setAuthedUserId(undefined);
     try {
       const [peekRes, authRes] = await Promise.all([
-        fetch(`/api/invitations/${encodeURIComponent(token)}/peek`, {
+        fetch(withBasePath(`/api/invitations/${encodeURIComponent(token)}/peek`), {
           cache: 'no-store',
         }),
         createClient().auth.getUser(),
@@ -133,7 +134,7 @@ export default function JoinPage() {
     (async () => {
       try {
         const [peekRes, authRes] = await Promise.all([
-          fetch(`/api/invitations/${encodeURIComponent(token)}/peek`, {
+          fetch(withBasePath(`/api/invitations/${encodeURIComponent(token)}/peek`), {
             cache: 'no-store',
           }),
           createClient().auth.getUser(),
@@ -162,7 +163,7 @@ export default function JoinPage() {
     setAccepting(true);
     try {
       const res = await fetch(
-        `/api/invitations/${encodeURIComponent(token)}/redeem`,
+        withBasePath(`/api/invitations/${encodeURIComponent(token)}/redeem`),
         { method: 'POST' },
       );
       if (!res.ok) {
@@ -185,7 +186,7 @@ export default function JoinPage() {
       toast.success(t('welcome'));
       // Full reload (not router.push) so AuthProvider re-fetches
       // the profile with the new account_id and account_role.
-      window.location.href = '/dashboard';
+      window.location.href = withBasePath('/dashboard');
     } catch (err) {
       console.error('[join] redeem error:', err);
       toast.error(t('serverUnreachable'));

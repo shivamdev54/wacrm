@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { QuickReply } from "@/types";
+import { withBasePath } from "@/lib/base-path";
 import { interactivePayloadPreviewText } from "@/lib/whatsapp/interactive";
 
 interface QuickReplyPickerProps {
@@ -39,7 +40,7 @@ export function QuickReplyPicker({
     setLoading(true);
     void (async () => {
       try {
-        const res = await fetch("/api/quick-replies", { cache: "no-store" });
+        const res = await fetch(withBasePath("/api/quick-replies"), { cache: "no-store" });
         const data = await res.json().catch(() => ({}));
         if (!cancelled && res.ok) {
           setItems((data.quick_replies as QuickReply[]) ?? []);

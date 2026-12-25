@@ -6,6 +6,7 @@ import { useFormatter, useTranslations } from 'next-intl'
 
 import type { PhoneHealth } from '@/lib/whatsapp/phone-health'
 import { cn } from '@/lib/utils'
+import { withBasePath } from '@/lib/base-path'
 
 const DOT_CLASS = {
   GREEN: 'bg-status-good',
@@ -21,7 +22,7 @@ export function WhatsAppHealthChip() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/whatsapp/health')
+    fetch(withBasePath('/api/whatsapp/health'))
       .then((res) => (res.ok ? (res.json() as Promise<PhoneHealth>) : null))
       .then((body) => {
         if (!cancelled && body) setHealth(body)

@@ -16,6 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { withBasePath } from "@/lib/base-path";
 import { format, formatDistance } from "date-fns";
 
 import { useLocale, useTranslations } from "next-intl";
@@ -114,7 +115,7 @@ export default function FlowRunsPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/flows/${params.id}/runs`);
+        const res = await fetch(withBasePath(`/api/flows/${params.id}/runs`));
         if (res.status === 404) {
           if (!cancelled) setNotFound(true);
           return;

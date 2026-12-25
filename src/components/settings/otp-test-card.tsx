@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { withBasePath } from '@/lib/base-path';
 import {
   Select,
   SelectContent,
@@ -106,7 +107,7 @@ export function OtpTestCard({ templates }: OtpTestCardProps) {
     setVerifyError(null);
 
     try {
-      const res = await fetch('/api/otp/test-send', {
+      const res = await fetch(withBasePath('/api/otp/test-send'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -148,7 +149,7 @@ export function OtpTestCard({ templates }: OtpTestCardProps) {
     setVerifyResult(null);
 
     try {
-      const res = await fetch('/api/otp/test-verify', {
+      const res = await fetch(withBasePath('/api/otp/test-verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

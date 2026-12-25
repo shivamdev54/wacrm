@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Loader2, Sparkles, CheckCircle2, Trash2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
+import { withBasePath } from '@/lib/base-path';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -88,7 +89,7 @@ export function AiConfig() {
   const fetchConfig = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/config');
+      const res = await fetch(withBasePath('/api/ai/config'));
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? t('loadFailed'));
@@ -162,7 +163,7 @@ export function AiConfig() {
   const handleTest = async () => {
     setTesting(true);
     try {
-      const res = await fetch('/api/ai/test', {
+      const res = await fetch(withBasePath('/api/ai/test'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -197,7 +198,7 @@ export function AiConfig() {
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/ai/config', {
+      const res = await fetch(withBasePath('/api/ai/config'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildBody()),
@@ -220,7 +221,7 @@ export function AiConfig() {
   const handleRemove = async () => {
     setRemoving(true);
     try {
-      const res = await fetch('/api/ai/config', { method: 'DELETE' });
+      const res = await fetch(withBasePath('/api/ai/config'), { method: 'DELETE' });
       if (res.ok) {
         invalidateAiAccountStatus();
         toast.success(t('removeSuccess'));

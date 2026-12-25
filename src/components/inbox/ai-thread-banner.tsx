@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useAuth } from "@/hooks/use-auth";
 import { fetchAiAccountStatus } from "@/lib/ai/account-status-cache";
+import { withBasePath } from "@/lib/base-path";
 
 interface AiThreadBannerProps {
   conversationId: string;
@@ -67,7 +68,7 @@ export function AiThreadBanner({
     async (paused: boolean) => {
       setBusy(true);
       try {
-        const res = await fetch(`/api/ai/autoreply/${conversationId}`, {
+        const res = await fetch(withBasePath(`/api/ai/autoreply/${conversationId}`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           // "Take over" also assigns the thread to the acting agent.

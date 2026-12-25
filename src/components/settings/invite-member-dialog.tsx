@@ -16,6 +16,7 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { withBasePath } from '@/lib/base-path';
 import { Copy, Loader2, MessageCircle, Sparkles } from 'lucide-react';
 
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -105,7 +106,7 @@ export function InviteMemberDialog({
     }
     setSubmitting(true);
     try {
-      const res = await fetch('/api/account/invitations', {
+      const res = await fetch(withBasePath('/api/account/invitations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

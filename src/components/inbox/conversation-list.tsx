@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { withBasePath } from "@/lib/base-path";
 import {
   CONVERSATION_SELECT,
   matchesContactFilters,
@@ -304,7 +305,7 @@ export function ConversationList({
       if (startingContactId) return;
       setStartingContactId(contact.id);
       try {
-        const res = await fetch(`/api/contacts/${contact.id}/conversation`, {
+        const res = await fetch(withBasePath(`/api/contacts/${contact.id}/conversation`), {
           method: "POST",
         });
         const json = (await res.json().catch(() => null)) as {

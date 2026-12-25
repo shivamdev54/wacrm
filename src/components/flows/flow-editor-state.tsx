@@ -53,6 +53,7 @@ import { useTranslations } from "next-intl";
 import { getT } from "@/lib/i18n/translate";
 import { unlinkNodeReferences } from "@/lib/flows/edges";
 import type { FlowNodeRow, FlowRow } from "@/lib/flows/types";
+import { withBasePath } from "@/lib/base-path";
 import { NODE_META, slugify, type BuilderNode, type NodeType } from "./shared";
 
 // ============================================================
@@ -357,7 +358,7 @@ export function FlowEditorProvider({
   const save = useCallback(async () => {
     setSaving(true);
     try {
-      const res = await fetch(`/api/flows/${initialFlow.id}`, {
+      const res = await fetch(withBasePath(`/api/flows/${initialFlow.id}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -400,7 +401,7 @@ export function FlowEditorProvider({
         if (next === "active" && !(await save())) {
           return;
         }
-        const res = await fetch(`/api/flows/${initialFlow.id}/activate`, {
+        const res = await fetch(withBasePath(`/api/flows/${initialFlow.id}/activate`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: next }),
@@ -432,7 +433,7 @@ export function FlowEditorProvider({
     const yes = window.confirm(t("deleteConfirm", { name: state.name }));
     if (!yes) return;
     try {
-      const res = await fetch(`/api/flows/${initialFlow.id}`, {
+      const res = await fetch(withBasePath(`/api/flows/${initialFlow.id}`), {
         method: "DELETE",
       });
       if (!res.ok) throw new Error(t("deleteFailedStatus", { status: res.status }));

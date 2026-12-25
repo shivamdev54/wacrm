@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { BarChart3, Bot, PencilLine } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
+import { withBasePath } from '@/lib/base-path';
 import {
   Card,
   CardContent,
@@ -72,7 +73,7 @@ export function AiUsageCard() {
         days: String(windowDays),
         tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
-      const res = await fetch(`/api/ai/usage?${params}`, {
+      const res = await fetch(withBasePath(`/api/ai/usage?${params}`), {
         cache: 'no-store',
       });
       const json = await res.json().catch(() => null);

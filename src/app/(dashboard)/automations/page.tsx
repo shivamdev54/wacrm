@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { withBasePath } from "@/lib/base-path"
 import {
   Zap,
   Plus,
@@ -91,7 +92,7 @@ export default function AutomationsPage() {
     setAutomations((prev) =>
       prev?.map((x) => (x.id === a.id ? { ...x, is_active: next } : x)) ?? prev,
     )
-    const res = await fetch(`/api/automations/${a.id}`, {
+    const res = await fetch(withBasePath(`/api/automations/${a.id}`), {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ is_active: next }),
@@ -109,7 +110,7 @@ export default function AutomationsPage() {
   }
 
   async function duplicate(a: Automation) {
-    const res = await fetch(`/api/automations/${a.id}/duplicate`, { method: "POST" })
+    const res = await fetch(withBasePath(`/api/automations/${a.id}/duplicate`), { method: "POST" })
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
       toast.error(body?.error ?? t("toasts.duplicateError"))
@@ -122,7 +123,7 @@ export default function AutomationsPage() {
   async function confirmDelete() {
     if (!pendingDelete) return
     setDeleting(true)
-    const res = await fetch(`/api/automations/${pendingDelete.id}`, { method: "DELETE" })
+    const res = await fetch(withBasePath(`/api/automations/${pendingDelete.id}`), { method: "DELETE" })
     setDeleting(false)
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))

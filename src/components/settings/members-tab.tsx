@@ -23,6 +23,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { withBasePath } from '@/lib/base-path';
 import {
   AlertTriangle,
   Loader2,
@@ -143,9 +144,9 @@ export function MembersTab() {
   const loadEverything = useCallback(async () => {
     try {
       const [mres, ires] = await Promise.all([
-        fetch('/api/account/members', { cache: 'no-store' }),
+        fetch(withBasePath('/api/account/members'), { cache: 'no-store' }),
         canManageMembers
-          ? fetch('/api/account/invitations', { cache: 'no-store' })
+          ? fetch(withBasePath('/api/account/invitations'), { cache: 'no-store' })
           : Promise.resolve(null),
       ]);
 
@@ -193,7 +194,7 @@ export function MembersTab() {
       ),
     );
     try {
-      const res = await fetch(`/api/account/members/${member.user_id}`, {
+      const res = await fetch(withBasePath(`/api/account/members/${member.user_id}`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: nextRole }),
@@ -233,7 +234,7 @@ export function MembersTab() {
     setPendingMemberAction(removingMember.user_id);
     try {
       const res = await fetch(
-        `/api/account/members/${removingMember.user_id}`,
+        withBasePath(`/api/account/members/${removingMember.user_id}`),
         { method: 'DELETE' },
       );
       if (!res.ok) {
@@ -256,7 +257,7 @@ export function MembersTab() {
 
   async function handleRevoke(invite: Invitation) {
     try {
-      const res = await fetch(`/api/account/invitations/${invite.id}`, {
+      const res = await fetch(withBasePath(`/api/account/invitations/${invite.id}`), {
         method: 'DELETE',
       });
       if (!res.ok) {
