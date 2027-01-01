@@ -59,11 +59,11 @@ export async function dispatchInboundToAiReply(
     inboundMessageId,
   } = args
 
+  let typingPromise: Promise<void> | undefined
+  let leadPromise: Promise<unknown> | undefined
+
   try {
     const db = supabaseAdmin()
-
-    const config = await loadAiConfig(db, accountId)
-    if (!config || !config.autoReplyEnabled) return
 
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
@@ -73,28 +73,36 @@ export async function dispatchInboundToAiReply(
     // avoid double-texting the customer. (Relationship triggers like
     // `first_inbound_message` don't count — they're not per-message
     // auto-responders.)
-    const { data: autoResponders } = await db
-      .from('automations')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('is_active', true)
-      .in('trigger_type', ['new_message_received', 'keyword_match'])
-      .limit(1)
-    if (autoResponders && autoResponders.length > 0) return
+    const [
+      config,
+      { data: autoResponders },
+      { data: conv, error: convErr },
+      messages,
+    ] = await Promise.all([
+      loadAiConfig(db, accountId),
+      db
+        .from('automations')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq('is_active', true)
+        .in('trigger_type', ['new_message_received', 'keyword_match'])
+        .limit(1),
+      db
+        .from('conversations')
+        .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+        .eq('id', conversationId)
+        .maybeSingle(),
+      buildConversationContext(db, conversationId),
+    ])
 
-    const { data: conv, error: convErr } = await db
-      .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
-      .eq('id', conversationId)
-      .maybeSingle()
+    if (!config || !config.autoReplyEnabled) return
+    if (autoResponders && autoResponders.length > 0) return
     if (convErr || !conv) return
     if (conv.assigned_agent_id) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
     if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
-
-    const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
 
     // Account-wide throttle on the shared BYO key. The per-conversation
@@ -118,9 +126,10 @@ export async function dispatchInboundToAiReply(
     // retrieval + LLM round trips run. Meta clears the indicator after
     // 25 s or when our reply lands, whichever is first, so there's
     // nothing to undo on the handoff / no-text path. Strictly
-    // best-effort: a failed indicator must never cost us the reply.
+    // best-effort: a failed indicator must never cost us the reply, and
+    // we await it in `finally` so it settles cleanly inside `after()`.
     if (inboundMessageId) {
-      await showTypingIndicator(db, accountId, inboundMessageId)
+      typingPromise = showTypingIndicator(db, accountId, inboundMessageId)
     }
 
     // Ground the reply in the account's knowledge base (best-effort).
@@ -158,7 +167,7 @@ export async function dispatchInboundToAiReply(
     })
 
     if (lead) {
-      await captureAiLead(db, {
+      leadPromise = captureAiLead(db, {
         accountId,
         userId: configOwnerUserId,
         contactId,
@@ -234,6 +243,8 @@ export async function dispatchInboundToAiReply(
     })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+  } finally {
+    await Promise.all([typingPromise, leadPromise])
   }
 }
 

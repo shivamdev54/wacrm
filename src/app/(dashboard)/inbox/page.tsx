@@ -10,6 +10,7 @@ import {
 } from "@/lib/inbox/conversations";
 import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
+import { useAuth } from "@/hooks/use-auth";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
 import { MessageThread } from "@/components/inbox/message-thread";
@@ -48,6 +49,7 @@ function InboxPageInner() {
   const t = useTranslations("Inbox.page");
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { accountId, profileLoading } = useAuth();
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
    * dashboard's recent-conversations list so the right thread opens
@@ -201,45 +203,37 @@ function InboxPageInner() {
     }
   }, []);
 
-  // Check WhatsApp connection status on mount
+  // Check WhatsApp connection status once AuthProvider resolves accountId.
   useEffect(() => {
+    if (profileLoading) return;
+    if (!accountId) {
+      setWhatsappConnected(false);
+      return;
+    }
+
+    let cancelled = false;
     const checkConnection = async () => {
-      const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
+      try {
+        const supabase = createClient();
+        const { data } = await supabase
+          .from("whatsapp_config")
+          .select("status")
+          .eq("account_id", accountId)
+          .maybeSingle();
 
-      if (!user) return;
-
-      // whatsapp_config is one-row-per-account post-multi-user, so
-      // the previous `.eq('user_id', user.id)` would miss the row
-      // for any teammate who didn't personally save the config —
-      // the "WhatsApp not connected" banner would show in the
-      // shared inbox even though the admin had it configured.
-      // Resolve account_id via the profile and query by that.
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("account_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      const accountId = profile?.account_id as string | undefined;
-      if (!accountId) {
-        setWhatsappConnected(false);
-        return;
+        if (!cancelled) {
+          setWhatsappConnected(data?.status === "connected");
+        }
+      } catch (err) {
+        console.warn("[inbox] failed to check WhatsApp connection:", err);
       }
-
-      const { data } = await supabase
-        .from("whatsapp_config")
-        .select("status")
-        .eq("account_id", accountId)
-        .maybeSingle();
-
-      setWhatsappConnected(data?.status === "connected");
     };
 
-    checkConnection();
-  }, []);
+    void checkConnection();
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, profileLoading]);
 
   // Handle realtime message events
   const handleMessageEvent = useCallback(
@@ -394,15 +388,35 @@ function InboxPageInner() {
   }, [isConnected]);
 
   /**
-   * Refetch when the tab regains focus. Background tabs may have their
-   * WS throttled by the browser even without a full disconnect, so a
-   * visibilitychange → visible is a reliable signal that we may have
-   * missed events. Cheap to fire; the children dedupe on their own.
+   * Refetch when the tab regains focus only if realtime is disconnected
+   * or the tab was hidden long enough (30s+) that background throttling
+   * may have dropped events. Brief tab switches while connected skip the
+   * redundant reload.
    */
+  const hiddenAtRef = useRef<number | null>(null);
+  const isConnectedRef = useRef(isConnected);
   useEffect(() => {
+    isConnectedRef.current = isConnected;
+  }, [isConnected]);
+
+  useEffect(() => {
+    const RESYNC_AFTER_HIDDEN_MS = 30_000;
     const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
       if (document.visibilityState === "visible") {
-        setResyncToken((n) => n + 1);
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        const hiddenDuration =
+          hiddenAt === null ? 0 : Date.now() - hiddenAt;
+        if (
+          !isConnectedRef.current ||
+          hiddenDuration >= RESYNC_AFTER_HIDDEN_MS
+        ) {
+          setResyncToken((n) => n + 1);
+        }
       }
     };
     document.addEventListener("visibilitychange", onVisibility);

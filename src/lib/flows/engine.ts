@@ -402,11 +402,33 @@ async function findEntryFlow(
 // thread can quote the prompt the customer is replying to.
 // ============================================================
 
+async function resolveInternalMessageId(
+  db: AdminClient,
+  whatsappMessageId: string,
+  returnedMessageId?: string | null,
+): Promise<string | null> {
+  if (returnedMessageId != null) return returnedMessageId;
+  const { data: msg } = await db
+    .from("messages")
+    .select("id")
+    .eq("message_id", whatsappMessageId)
+    .maybeSingle();
+  return (msg as { id: string } | null)?.id ?? null;
+}
+
 async function sendButtonsAndSuspend(
   db: AdminClient,
   run: FlowRunRow,
   node: FlowNodeRow,
-): Promise<{ outcome: "advanced"; node_key: string }> {
+  options?: {
+    persistPromptMessageId?: boolean;
+    pendingEvents?: Promise<void>[];
+  },
+): Promise<{
+  outcome: "advanced";
+  node_key: string;
+  last_prompt_message_id: string | null;
+}> {
   const cfg = node.config as unknown as SendButtonsNodeConfig;
   // Every customer-visible string is interpolated against run.vars —
   // same treatment send_message / collect_input already get (#553).
@@ -415,7 +437,7 @@ async function sendButtonsAndSuspend(
   // Meta byte-for-byte as authored. Interpolation can push a title past
   // Meta's 20-char cap; meta-api's validator throws a descriptive error
   // and the caller logs it — we never truncate silently.
-  const { whatsapp_message_id } = await engineSendInteractiveButtons({
+  const sendRes = await engineSendInteractiveButtons({
     accountId: run.account_id,
     userId: run.user_id,
     conversationId: run.conversation_id!,
@@ -428,35 +450,50 @@ async function sendButtonsAndSuspend(
       title: interpolateVars(b.title, run.vars),
     })),
   });
-  await logEvent(db, run.id, "message_sent", node.node_key, {
+  const eventPromise = logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_buttons",
-    whatsapp_message_id,
+    whatsapp_message_id: sendRes.whatsapp_message_id,
   });
-  // Look up our internal message id so we can stash it on the run.
-  // Cheap — indexed on `messages.message_id`.
-  const { data: msg } = await db
-    .from("messages")
-    .select("id")
-    .eq("message_id", whatsapp_message_id)
-    .maybeSingle();
-  await db
-    .from("flow_runs")
-    .update({
-      last_prompt_message_id: (msg as { id: string } | null)?.id ?? null,
-    })
-    .eq("id", run.id);
-  return { outcome: "advanced", node_key: node.node_key };
+  if (options?.pendingEvents) {
+    options.pendingEvents.push(eventPromise);
+  } else {
+    await eventPromise;
+  }
+  const lastPromptMessageId = await resolveInternalMessageId(
+    db,
+    sendRes.whatsapp_message_id,
+    sendRes.message_id,
+  );
+  if (options?.persistPromptMessageId) {
+    await db
+      .from("flow_runs")
+      .update({ last_prompt_message_id: lastPromptMessageId })
+      .eq("id", run.id);
+  }
+  return {
+    outcome: "advanced",
+    node_key: node.node_key,
+    last_prompt_message_id: lastPromptMessageId,
+  };
 }
 
 async function sendListAndSuspend(
   db: AdminClient,
   run: FlowRunRow,
   node: FlowNodeRow,
-): Promise<{ outcome: "advanced"; node_key: string }> {
+  options?: {
+    persistPromptMessageId?: boolean;
+    pendingEvents?: Promise<void>[];
+  },
+): Promise<{
+  outcome: "advanced";
+  node_key: string;
+  last_prompt_message_id: string | null;
+}> {
   const cfg = node.config as unknown as SendListNodeConfig;
   // See sendButtonsAndSuspend — interpolate every visible string,
   // never the row `reply_id`.
-  const { whatsapp_message_id } = await engineSendInteractiveList({
+  const sendRes = await engineSendInteractiveList({
     accountId: run.account_id,
     userId: run.user_id,
     conversationId: run.conversation_id!,
@@ -474,22 +511,31 @@ async function sendListAndSuspend(
       })),
     })),
   });
-  await logEvent(db, run.id, "message_sent", node.node_key, {
+  const eventPromise = logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_list",
-    whatsapp_message_id,
+    whatsapp_message_id: sendRes.whatsapp_message_id,
   });
-  const { data: msg } = await db
-    .from("messages")
-    .select("id")
-    .eq("message_id", whatsapp_message_id)
-    .maybeSingle();
-  await db
-    .from("flow_runs")
-    .update({
-      last_prompt_message_id: (msg as { id: string } | null)?.id ?? null,
-    })
-    .eq("id", run.id);
-  return { outcome: "advanced", node_key: node.node_key };
+  if (options?.pendingEvents) {
+    options.pendingEvents.push(eventPromise);
+  } else {
+    await eventPromise;
+  }
+  const lastPromptMessageId = await resolveInternalMessageId(
+    db,
+    sendRes.whatsapp_message_id,
+    sendRes.message_id,
+  );
+  if (options?.persistPromptMessageId) {
+    await db
+      .from("flow_runs")
+      .update({ last_prompt_message_id: lastPromptMessageId })
+      .eq("id", run.id);
+  }
+  return {
+    outcome: "advanced",
+    node_key: node.node_key,
+    last_prompt_message_id: lastPromptMessageId,
+  };
 }
 
 async function executeHandoff(
@@ -629,7 +675,10 @@ async function advanceFromNodeKey(
   run: FlowRunRow,
   startNodeKey: string,
   nodes: Map<string, FlowNodeRow>,
+  pendingEvents: Promise<void>[] = [],
 ): Promise<{ outcome: "advanced" | "completed" | "handed_off" }> {
+  const ownsPendingEvents = pendingEvents.length === 0;
+  try {
   let currentKey: string | null = startNodeKey;
   for (let safety = 0; safety < MAX_NODES_PER_ADVANCE; safety += 1) {
     if (!currentKey) {
@@ -647,9 +696,11 @@ async function advanceFromNodeKey(
       await endRun(db, run.id, "failed", "node_not_found");
       return { outcome: "completed" };
     }
-    await logEvent(db, run.id, "node_entered", node.node_key, {
-      node_type: node.node_type,
-    });
+    pendingEvents.push(
+      logEvent(db, run.id, "node_entered", node.node_key, {
+        node_type: node.node_type,
+      }),
+    );
 
     if (node.node_type === "start") {
       currentKey = (node.config as unknown as StartNodeConfig).next_node_key;
@@ -665,10 +716,12 @@ async function advanceFromNodeKey(
           contactId: run.contact_id!,
           text: interpolateVars(cfg.text, run.vars),
         });
-        await logEvent(db, run.id, "message_sent", node.node_key, {
-          node_type: "send_message",
-          whatsapp_message_id,
-        });
+        pendingEvents.push(
+          logEvent(db, run.id, "message_sent", node.node_key, {
+            node_type: "send_message",
+            whatsapp_message_id,
+          }),
+        );
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "send_text_failed",
@@ -695,11 +748,13 @@ async function advanceFromNodeKey(
             : undefined,
           filename: cfg.filename,
         });
-        await logEvent(db, run.id, "message_sent", node.node_key, {
-          node_type: "send_media",
-          media_type: cfg.media_type,
-          whatsapp_message_id,
-        });
+        pendingEvents.push(
+          logEvent(db, run.id, "message_sent", node.node_key, {
+            node_type: "send_media",
+            media_type: cfg.media_type,
+            whatsapp_message_id,
+          }),
+        );
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "send_media_failed",
@@ -715,29 +770,26 @@ async function advanceFromNodeKey(
       // Send the prompt and suspend. Customer's next TEXT reply will
       // wake us up via handleReplyForActiveRun's collect_input branch.
       const cfg = node.config as unknown as CollectInputNodeConfig;
+      let lastPromptMessageId: string | null = null;
       try {
-        const { whatsapp_message_id } = await engineSendText({
+        const sendRes = await engineSendText({
           accountId: run.account_id,
     userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
           text: interpolateVars(cfg.prompt_text, run.vars),
         });
-        await logEvent(db, run.id, "message_sent", node.node_key, {
-          node_type: "collect_input",
-          whatsapp_message_id,
-        });
-        const { data: msg } = await db
-          .from("messages")
-          .select("id")
-          .eq("message_id", whatsapp_message_id)
-          .maybeSingle();
-        await db
-          .from("flow_runs")
-          .update({
-            last_prompt_message_id: (msg as { id: string } | null)?.id ?? null,
-          })
-          .eq("id", run.id);
+        pendingEvents.push(
+          logEvent(db, run.id, "message_sent", node.node_key, {
+            node_type: "collect_input",
+            whatsapp_message_id: sendRes.whatsapp_message_id,
+          }),
+        );
+        lastPromptMessageId = await resolveInternalMessageId(
+          db,
+          sendRes.whatsapp_message_id,
+          sendRes.message_id,
+        );
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "collect_input_prompt_failed",
@@ -751,6 +803,7 @@ async function advanceFromNodeKey(
         run.id,
         run.current_node_key,
         node.node_key,
+        lastPromptMessageId,
       );
       if (!advanced) {
         await logEvent(db, run.id, "error", node.node_key, {
@@ -822,8 +875,16 @@ async function advanceFromNodeKey(
       // escaped to dispatchInboundToFlows' catch, which only
       // console.error'd and left the run active + stuck on the prior
       // node with nothing in flow_run_events.
+      let sendResult: {
+        outcome: "advanced";
+        node_key: string;
+        last_prompt_message_id: string | null;
+      };
       try {
-        await sendButtonsAndSuspend(db, run, node);
+        sendResult = await sendButtonsAndSuspend(db, run, node, {
+          persistPromptMessageId: false,
+          pendingEvents,
+        });
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "send_buttons_failed",
@@ -832,12 +893,13 @@ async function advanceFromNodeKey(
         await endRun(db, run.id, "failed", "send_buttons_failed");
         return { outcome: "completed" };
       }
-      // Persist the new current_node_key via optimistic UPDATE.
+      // Persist the new current_node_key + last_prompt_message_id in one optimistic UPDATE.
       const advanced = await advanceCurrentNodeKey(
         db,
         run.id,
         run.current_node_key,
         node.node_key,
+        sendResult.last_prompt_message_id,
       );
       if (!advanced) {
         await logEvent(db, run.id, "error", node.node_key, {
@@ -847,8 +909,16 @@ async function advanceFromNodeKey(
       return { outcome: "advanced" };
     }
     if (node.node_type === "send_list") {
+      let sendResult: {
+        outcome: "advanced";
+        node_key: string;
+        last_prompt_message_id: string | null;
+      };
       try {
-        await sendListAndSuspend(db, run, node);
+        sendResult = await sendListAndSuspend(db, run, node, {
+          persistPromptMessageId: false,
+          pendingEvents,
+        });
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "send_list_failed",
@@ -862,6 +932,7 @@ async function advanceFromNodeKey(
         run.id,
         run.current_node_key,
         node.node_key,
+        sendResult.last_prompt_message_id,
       );
       if (!advanced) {
         await logEvent(db, run.id, "error", node.node_key, {
@@ -892,6 +963,11 @@ async function advanceFromNodeKey(
   });
   await endRun(db, run.id, "failed", "advance_loop_overflow");
   return { outcome: "completed" };
+  } finally {
+    if (ownsPendingEvents && pendingEvents.length > 0) {
+      await Promise.all(pendingEvents);
+    }
+  }
 }
 
 /**
@@ -905,15 +981,20 @@ async function advanceCurrentNodeKey(
   runId: string,
   expectedOldKey: string | null,
   newKey: string,
+  lastPromptMessageId?: string | null,
 ): Promise<boolean> {
+  const patch: Record<string, unknown> = {
+    current_node_key: newKey,
+    last_advanced_at: new Date().toISOString(),
+  };
+  if (lastPromptMessageId !== undefined) {
+    patch.last_prompt_message_id = lastPromptMessageId;
+  }
   // PostgREST: when expectedOldKey is null we can't `.eq` (would match
   // any row); use `.is('current_node_key', null)` instead.
   let q = db
     .from("flow_runs")
-    .update({
-      current_node_key: newKey,
-      last_advanced_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq("id", runId)
     .eq("status", "active");
   if (expectedOldKey === null) {
@@ -1173,9 +1254,13 @@ async function handleReplyForActiveRun(
     // still has the original prompt on screen and can retry.
     try {
       if (currentNode.node_type === "send_buttons") {
-        await sendButtonsAndSuspend(db, run, currentNode);
+        await sendButtonsAndSuspend(db, run, currentNode, {
+          persistPromptMessageId: true,
+        });
       } else if (currentNode.node_type === "send_list") {
-        await sendListAndSuspend(db, run, currentNode);
+        await sendListAndSuspend(db, run, currentNode, {
+          persistPromptMessageId: true,
+        });
       } else if (currentNode.node_type === "collect_input") {
         // Customer typed something we couldn't accept (empty after trim,
         // or var_key missing — rare). Re-send the prompt so they try again.
@@ -1290,11 +1375,13 @@ async function startNewRun(
     return { consumed: false, outcome: "no_match" };
   }
   const run = inserted as FlowRunRow;
-  await logEvent(db, run.id, "started", flow.entry_node_id, {
-    flow_id: flow.id,
-    trigger_type: flow.trigger_type,
-    meta_message_id: input.message.meta_message_id,
-  });
+  const pendingEvents: Promise<void>[] = [
+    logEvent(db, run.id, "started", flow.entry_node_id, {
+      flow_id: flow.id,
+      trigger_type: flow.trigger_type,
+      meta_message_id: input.message.meta_message_id,
+    }),
+  ];
   // Bump the flow's execution counter — used by the builder UI to
   // surface "X runs since activation" on the flow card.
   //
@@ -1303,16 +1390,31 @@ async function startNewRun(
   // same flow would otherwise both read N and both write N+1, losing
   // a count. Mirrors the automations engine's use of
   // `increment_automation_execution_count` (migration 007).
-  const { error: incErr } = await db.rpc("increment_flow_execution_count", {
-    p_flow_id: flow.id,
+  const incPromise = Promise.resolve(
+    db.rpc("increment_flow_execution_count", {
+      p_flow_id: flow.id,
+    }),
+  ).then(({ error: incErr }) => {
+    if (incErr) {
+      // Non-fatal — the run itself succeeded; only the counter is off.
+      console.error("[flows] execution_count rpc error:", incErr.message);
+    }
   });
-  if (incErr) {
-    // Non-fatal — the run itself succeeded; only the counter is off.
-    console.error("[flows] execution_count rpc error:", incErr.message);
-  }
 
-  // Run the advance loop starting from the entry node.
-  const outcome = await advanceFromNodeKey(db, run, flow.entry_node_id!, nodes);
+  // Run the advance loop starting from the entry node, then flush the
+  // deferred started/audit events and execution-count RPC before returning.
+  let outcome: { outcome: "advanced" | "completed" | "handed_off" };
+  try {
+    outcome = await advanceFromNodeKey(
+      db,
+      run,
+      flow.entry_node_id!,
+      nodes,
+      pendingEvents,
+    );
+  } finally {
+    await Promise.all([incPromise, ...pendingEvents]);
+  }
   return {
     consumed: true,
     flow_run_id: run.id,

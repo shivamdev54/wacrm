@@ -114,8 +114,14 @@ describe('retrieveKnowledge', () => {
     const out = await retrieveKnowledge(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'q', 3)
     expect(out).toEqual(['S1', 'S2', 'S3'])
     expect(h.embedTexts).toHaveBeenCalledTimes(1)
-    // Enough semantic hits → no FTS top-up.
-    expect(state.rpcCalls).toEqual(['match_ai_knowledge_semantic'])
+    // Semantic + FTS run concurrently; semantic fills all k slots first.
+    expect(state.rpcCalls).toEqual(
+      expect.arrayContaining([
+        'match_ai_knowledge_semantic',
+        'match_ai_knowledge_fts',
+      ]),
+    )
+    expect(state.rpcCalls).toHaveLength(2)
   })
 
   it('tops up with FTS and dedupes when semantic is short', async () => {
@@ -130,10 +136,13 @@ describe('retrieveKnowledge', () => {
     ]
     const out = await retrieveKnowledge(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'q', 3)
     expect(out).toEqual(['S1', 'S2', 'F1'])
-    expect(state.rpcCalls).toEqual([
-      'match_ai_knowledge_semantic',
-      'match_ai_knowledge_fts',
-    ])
+    expect(state.rpcCalls).toEqual(
+      expect.arrayContaining([
+        'match_ai_knowledge_semantic',
+        'match_ai_knowledge_fts',
+      ]),
+    )
+    expect(state.rpcCalls).toHaveLength(2)
   })
 })
 

@@ -98,6 +98,15 @@ function getBaseUrl(request: Request): string {
   const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (explicit) return explicit.replace(/\/+$/, "");
 
+  const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  const basePath = rawBasePath
+    ? rawBasePath.startsWith("/")
+      ? rawBasePath
+      : `/${rawBasePath}`
+    : "";
+
   const allowList = parseAllowedHosts();
   const forwardedHost = request.headers
     .get("x-forwarded-host")
@@ -108,7 +117,7 @@ function getBaseUrl(request: Request): string {
     ?.split(",")[0]
     ?.trim();
   if (forwardedHost && isHostAllowed(forwardedHost, allowList)) {
-    return `${forwardedProto || "https"}://${forwardedHost}`;
+    return `${forwardedProto || "https"}://${forwardedHost}${basePath}`;
   }
 
   const host = request.headers.get("host")?.trim();
@@ -116,7 +125,7 @@ function getBaseUrl(request: Request): string {
     // The protocol on `request.url` is whatever the framework saw —
     // reliable for bare deployments where no proxy is rewriting it.
     const reqProto = new URL(request.url).protocol.replace(":", "");
-    return `${reqProto}://${host}`;
+    return `${reqProto}://${host}${basePath}`;
   }
 
   // We fall through here when EITHER no Host header was present at

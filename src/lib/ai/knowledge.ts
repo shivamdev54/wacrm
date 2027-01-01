@@ -15,6 +15,21 @@ export interface IngestResult {
 }
 
 const CHUNK_DELETE_BATCH = 100
+const KNOWLEDGE_PRESENCE_TTL_MS = 60_000
+
+const knowledgePresenceCache = new Map<
+  string,
+  { hasChunks: boolean; expiresAt: number }
+>()
+
+/** Clear cached knowledge-base presence (all accounts, or a single accountId). */
+export function clearKnowledgePresenceCache(accountId?: string): void {
+  if (accountId) {
+    knowledgePresenceCache.delete(accountId)
+  } else {
+    knowledgePresenceCache.clear()
+  }
+}
 
 interface MatchRow {
   id: string
@@ -75,6 +90,8 @@ export async function ingestDocument(
     if (delErr) throw delErr
   }
 
+  clearKnowledgePresenceCache(accountId)
+
   return { keywordOnly: embedError !== null, embedError }
 }
 
@@ -100,54 +117,88 @@ export async function retrieveKnowledge(
   // Skip everything when the account has no knowledge base — otherwise
   // every draft / auto-reply would pay for a query embedding + two RPCs
   // just to get []. One cheap indexed COUNT (head, no rows) instead of a
-  // paid embeddings call on the hot path.
-  try {
-    const { count, error } = await db
-      .from('ai_knowledge_chunks')
-      .select('id', { count: 'exact', head: true })
-      .eq('account_id', accountId)
-    if (error || !count) return []
-  } catch {
-    return []
-  }
-
-  const picked = new Map<string, string>() // id → content, preserves order
-
-  // Semantic path.
-  if (config.embeddingsApiKey) {
-    try {
-      const [queryEmbedding] = await embedTexts(config.embeddingsApiKey, [query])
-      if (queryEmbedding) {
-        const { data, error } = await db.rpc('match_ai_knowledge_semantic', {
-          p_account_id: accountId,
-          p_query_embedding: toVectorLiteral(queryEmbedding),
-          p_match_count: k,
+  // paid embeddings call on the hot path, cached for 60s outside tests.
+  const bypassCache =
+    process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)
+  if (!bypassCache) {
+    const cached = knowledgePresenceCache.get(accountId)
+    if (cached && cached.expiresAt > Date.now()) {
+      if (!cached.hasChunks) return []
+    } else {
+      try {
+        const { count, error } = await db
+          .from('ai_knowledge_chunks')
+          .select('id', { count: 'exact', head: true })
+          .eq('account_id', accountId)
+        if (error) return []
+        const hasChunks = Boolean(count)
+        knowledgePresenceCache.set(accountId, {
+          hasChunks,
+          expiresAt: Date.now() + KNOWLEDGE_PRESENCE_TTL_MS,
         })
-        if (!error && Array.isArray(data)) {
-          for (const row of data as MatchRow[]) picked.set(row.id, row.content)
-        }
+        if (!hasChunks) return []
+      } catch {
+        return []
       }
-    } catch (err) {
-      console.error('[ai knowledge] semantic retrieval failed, falling back to FTS:', err)
+    }
+  } else {
+    try {
+      const { count, error } = await db
+        .from('ai_knowledge_chunks')
+        .select('id', { count: 'exact', head: true })
+        .eq('account_id', accountId)
+      if (error || !count) return []
+    } catch {
+      return []
     }
   }
 
-  // Lexical top-up (also the sole path when there's no embeddings key).
-  if (picked.size < k) {
+  const runFts = async (): Promise<MatchRow[]> => {
     try {
       const { data, error } = await db.rpc('match_ai_knowledge_fts', {
         p_account_id: accountId,
         p_query: query,
         p_match_count: k,
       })
-      if (!error && Array.isArray(data)) {
-        for (const row of data as MatchRow[]) {
-          if (picked.size >= k) break
-          if (!picked.has(row.id)) picked.set(row.id, row.content)
-        }
-      }
+      if (!error && Array.isArray(data)) return data as MatchRow[]
     } catch (err) {
       console.error('[ai knowledge] lexical retrieval failed:', err)
+    }
+    return []
+  }
+
+  const picked = new Map<string, string>() // id → content, preserves order
+
+  if (config.embeddingsApiKey) {
+    const apiKey = config.embeddingsApiKey
+    const runSemantic = async (): Promise<MatchRow[]> => {
+      try {
+        const [queryEmbedding] = await embedTexts(apiKey, [query])
+        if (queryEmbedding) {
+          const { data, error } = await db.rpc('match_ai_knowledge_semantic', {
+            p_account_id: accountId,
+            p_query_embedding: toVectorLiteral(queryEmbedding),
+            p_match_count: k,
+          })
+          if (!error && Array.isArray(data)) return data as MatchRow[]
+        }
+      } catch (err) {
+        console.error('[ai knowledge] semantic retrieval failed, falling back to FTS:', err)
+      }
+      return []
+    }
+
+    const [semanticRows, ftsRows] = await Promise.all([runSemantic(), runFts()])
+    for (const row of semanticRows) picked.set(row.id, row.content)
+    for (const row of ftsRows) {
+      if (picked.size >= k) break
+      if (!picked.has(row.id)) picked.set(row.id, row.content)
+    }
+  } else {
+    const ftsRows = await runFts()
+    for (const row of ftsRows) {
+      if (picked.size >= k) break
+      if (!picked.has(row.id)) picked.set(row.id, row.content)
     }
   }
 
