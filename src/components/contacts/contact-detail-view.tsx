@@ -62,7 +62,7 @@ export function ContactDetailView({
   const t = useTranslations('Contacts.detailView');
   const locale = useLocale();
   const supabase = createClient();
-  const { accountId, defaultCurrency } = useAuth();
+  const { user, accountId, defaultCurrency } = useAuth();
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [loading, setLoading] = useState(false);
@@ -265,10 +265,6 @@ export function ContactDetailView({
     if (!contactId || !newNote.trim()) return;
     setSavingNote(true);
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user;
     if (!user || !accountId) {
       toast.error(t('toastNotAuthenticated'));
       setSavingNote(false);

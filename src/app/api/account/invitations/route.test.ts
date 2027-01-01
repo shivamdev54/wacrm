@@ -141,4 +141,35 @@ describe("POST /api/account/invitations — dynamic base URL", () => {
     const body = (await res.json()) as { token: string; url: string };
     expect(body.url).toBe(`https://custom.example.com/join/${body.token}`);
   });
+
+  it("rejects spoofed hosts not in ALLOWED_INVITE_HOSTS with 400 instead of wacrm.tech", async () => {
+    process.env.ALLOWED_INVITE_HOSTS = "biz-insights.com";
+
+    const res = await POST(
+      createInviteRequest("http://evil.example/api/account/invitations", {
+        "x-forwarded-host": "evil.example",
+        host: "evil.example",
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string; url?: string };
+    expect(body.error).toBe("Invalid host");
+    expect(JSON.stringify(body)).not.toContain("wacrm.tech");
+  });
+
+  it("falls back to request.url origin plus basePath when no host headers are present", async () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/whatsapp-automation";
+
+    const res = await POST(
+      createInviteRequest("https://fallback.example:8443/api/account/invitations", {}),
+    );
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { token: string; url: string };
+    expect(body.url).toBe(
+      `https://fallback.example:8443/whatsapp-automation/join/${body.token}`,
+    );
+    expect(body.url).not.toContain("wacrm.tech");
+  });
 });

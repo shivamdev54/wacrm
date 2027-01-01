@@ -94,7 +94,7 @@ function isHostAllowed(
   return allowList.includes(hostname.toLowerCase());
 }
 
-function getBaseUrl(request: Request): string {
+function getBaseUrl(request: Request): string | null {
   const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (explicit) return explicit.replace(/\/+$/, "");
 
@@ -128,22 +128,27 @@ function getBaseUrl(request: Request): string {
     return `${reqProto}://${host}${basePath}`;
   }
 
-  // We fall through here when EITHER no Host header was present at
-  // all (essentially impossible from a real browser) OR an
-  // ALLOWED_INVITE_HOSTS list was set and neither candidate matched
-  // it. The warning is the operator's signal that someone is
-  // probing the API with a spoofed Host header.
+  // If an allow-list is configured and the request supplied a host that
+  // did not match, reject rather than publishing a link to a third-party domain.
   if (allowList && (forwardedHost || host)) {
     console.warn(
       "[POST /api/account/invitations] rejected non-allow-listed host:",
       { forwardedHost, host, allowList },
     );
-  } else {
-    console.warn(
-      "[POST /api/account/invitations] could not derive base URL from request; falling back to marketing domain",
-    );
+    return null;
   }
-  return "https://wacrm.tech";
+
+  // No Host / X-Forwarded-Host header — derive from request.url origin.
+  const url = new URL(request.url);
+  if (isHostAllowed(url.host, allowList)) {
+    return `${url.origin}${basePath}`;
+  }
+
+  console.warn(
+    "[POST /api/account/invitations] rejected non-allow-listed request origin:",
+    { origin: url.origin, allowList },
+  );
+  return null;
 }
 
 const MAX_LABEL_LEN = 80;
@@ -226,6 +231,11 @@ export async function POST(request: Request) {
       label = trimmed === "" ? null : trimmed;
     }
 
+    const baseUrl = getBaseUrl(request);
+    if (!baseUrl) {
+      return NextResponse.json({ error: "Invalid host" }, { status: 400 });
+    }
+
     const { token, hash } = generateInviteToken();
 
     const { data, error } = await ctx.supabase
@@ -254,7 +264,7 @@ export async function POST(request: Request) {
         invitation: data,
         // Plaintext payload — visible to the admin exactly once.
         token,
-        url: inviteUrl(token, getBaseUrl(request)),
+        url: inviteUrl(token, baseUrl),
         expiresInDays: expiryDays,
       },
       { status: 201 },
