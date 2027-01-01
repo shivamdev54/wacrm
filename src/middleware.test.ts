@@ -163,4 +163,26 @@ describe("middleware — machine endpoints bypass session verification", () => {
     expect(res.status).toBe(200);
     expect(getClaimsMock).not.toHaveBeenCalled();
   });
+
+  it("bypasses getClaims() and passes through /api/automations/cron", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/automations/cron"),
+    );
+
+    expect(res.status).toBe(200);
+    expect(getClaimsMock).not.toHaveBeenCalled();
+  });
+
+  it("bypasses getClaims() and passes through /api/flows/cron", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/flows/cron"),
+    );
+
+    expect(res.status).toBe(200);
+    expect(getClaimsMock).not.toHaveBeenCalled();
+  });
 });

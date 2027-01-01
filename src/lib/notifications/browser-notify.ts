@@ -1,4 +1,5 @@
 import type { ContentType, SenderType } from "@/types";
+import { BASE_PATH } from "@/lib/base-path";
 
 /**
  * Pure decision + formatting logic for desktop (Web Notifications API)
@@ -180,8 +181,15 @@ export function pickContactDisplayName(contact: {
 export function viewedConversationFromLocation(
   pathname: string,
   search: string,
+  basePath: string = BASE_PATH,
 ): string | null {
-  if (pathname.replace(/\/+$/, "") !== "/inbox") return null;
+  const trimmedBase = basePath.trim().replace(/\/+$/, "");
+  const normalizedBase = trimmedBase
+    ? trimmedBase.startsWith("/")
+      ? trimmedBase
+      : `/${trimmedBase}`
+    : "";
+  if (pathname.replace(/\/+$/, "") !== `${normalizedBase}/inbox`) return null;
   return new URLSearchParams(search).get("c") || null;
 }
 

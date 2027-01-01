@@ -130,7 +130,7 @@ function formatDuration(seconds: number): string {
 /** Worker that encodes mic input to Ogg/Opus entirely in the browser
  *  (vendored from opus-recorder into /public). Recording client-side in a
  *  Meta-accepted format means no server ffmpeg / transcode step. */
-const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
+const OPUS_ENCODER_PATH = withBasePath("/opus/encoderWorker.min.js");
 
 export function MessageComposer({
   conversationId,

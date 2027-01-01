@@ -28,6 +28,7 @@ const t = getT('Api')
 
 const META_API_VERSION = 'v21.0'
 const META_API_BASE = `https://graph.facebook.com/${META_API_VERSION}`
+const META_SYNC_TIMEOUT_MS = 15_000
 
 interface MetaButton {
   type: string
@@ -182,6 +183,7 @@ export async function POST() {
       pageCount++
       const metaRes: Response = await fetch(nextUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(META_SYNC_TIMEOUT_MS),
       })
 
       if (!metaRes.ok) {

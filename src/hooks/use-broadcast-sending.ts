@@ -524,58 +524,63 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             resultsByPhone.set(r.phone, r);
           }
 
-          for (const recipient of batch) {
-            const phone = recipient.contact?.phone;
-            const result = phone ? resultsByPhone.get(phone) : undefined;
+          await Promise.all(
+            batch.map((recipient) => {
+              const phone = recipient.contact?.phone;
+              const result = phone ? resultsByPhone.get(phone) : undefined;
 
-            if (!result) {
-              failedCount++;
-              await supabase
-                .from('broadcast_recipients')
-                .update({
-                  status: 'failed',
-                  error_message: t('noPhoneOnContact'),
-                })
-                .eq('id', recipient.id);
-              continue;
-            }
+              if (!result) {
+                failedCount++;
+                return supabase
+                  .from('broadcast_recipients')
+                  .update({
+                    status: 'failed',
+                    error_message: t('noPhoneOnContact'),
+                  })
+                  .eq('id', recipient.id);
+              }
 
-            if (result.status === 'sent') {
-              await supabase
-                .from('broadcast_recipients')
-                .update({
-                  status: 'sent',
-                  sent_at: new Date().toISOString(),
-                  whatsapp_message_id: result.whatsapp_message_id ?? null,
-                  error_message: null,
-                })
-                .eq('id', recipient.id);
-            } else {
+              if (result.status === 'sent') {
+                return supabase
+                  .from('broadcast_recipients')
+                  .update({
+                    status: 'sent',
+                    sent_at: new Date().toISOString(),
+                    whatsapp_message_id: result.whatsapp_message_id ?? null,
+                    error_message: null,
+                  })
+                  .eq('id', recipient.id);
+              }
+
               failedCount++;
-              await supabase
+              return supabase
                 .from('broadcast_recipients')
                 .update({
                   status: 'failed',
                   error_message: result.error ?? t('unknownError'),
                 })
                 .eq('id', recipient.id);
-            }
-          }
+            }),
+          );
         } catch (err) {
           if (err instanceof DeliveryLeaseInterrupted) {
             interruption = err.interruption;
             break;
           }
-          for (const recipient of batch) {
-            failedCount++;
-            await supabase
-              .from('broadcast_recipients')
-              .update({
-                status: 'failed',
-                error_message: err instanceof Error ? err.message : t('unknownError'),
-              })
-              .eq('id', recipient.id);
-          }
+          const errorMessage =
+            err instanceof Error ? err.message : t('unknownError');
+          failedCount += batch.length;
+          await Promise.all(
+            batch.map((recipient) =>
+              supabase
+                .from('broadcast_recipients')
+                .update({
+                  status: 'failed',
+                  error_message: errorMessage,
+                })
+                .eq('id', recipient.id),
+            ),
+          );
         }
 
         const progressPct =

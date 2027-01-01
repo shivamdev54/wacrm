@@ -19,6 +19,9 @@ import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
 
+const MAX_BATCH_RECIPIENTS = 50
+const SEND_CONCURRENCY = 5
+
 interface BroadcastResult {
   phone: string
   status: 'sent' | 'failed'
@@ -116,6 +119,15 @@ export async function POST(request: Request) {
       )
     }
 
+    if (recipients.length > MAX_BATCH_RECIPIENTS) {
+      return NextResponse.json(
+        {
+          error: `Batch size exceeds maximum of ${MAX_BATCH_RECIPIENTS} recipients`,
+        },
+        { status: 400 }
+      )
+    }
+
     if (!template_name) {
       return NextResponse.json(
         { error: t('broadcast.templateNameRequired') },
@@ -167,70 +179,77 @@ export async function POST(request: Request) {
     let sentCount = 0
     let failedCount = 0
 
-    for (const recipient of recipients) {
-      const sanitized = sanitizePhoneForMeta(recipient.phone)
+    for (let i = 0; i < recipients.length; i += SEND_CONCURRENCY) {
+      const slice = recipients.slice(i, i + SEND_CONCURRENCY)
+      const sliceResults = await Promise.all(
+        slice.map(async (recipient): Promise<BroadcastResult> => {
+          const sanitized = sanitizePhoneForMeta(recipient.phone)
 
-      if (!isValidE164(sanitized)) {
-        results.push({
-          phone: recipient.phone,
-          status: 'failed',
-          error: t('broadcast.invalidPhoneFormat'),
-        })
-        failedCount++
-        continue
-      }
-
-      // Retry with phone variants on "not in allowed list" so numbers
-      // that differ only in a trunk-prefix 0 still reach recipients.
-      const variants = phoneVariants(sanitized)
-      let sentMessageId: string | null = null
-      let lastError: string | null = null
-
-      for (const variant of variants) {
-        try {
-          const result = await sendTemplateMessage({
-            phoneNumberId: config.phone_number_id,
-            accessToken,
-            to: variant,
-            templateName: template_name,
-            language: resolvedTemplate.language,
-            template: templateRow ?? undefined,
-            messageParams: recipient.messageParams,
-            params: recipient.params ?? [],
-          })
-          sentMessageId = result.messageId
-          lastError = null
-          break
-        } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : t('common.unknownError')
-          if (!isRecipientNotAllowedError(errorMessage)) {
-            lastError = errorMessage
-            break
+          if (!isValidE164(sanitized)) {
+            return {
+              phone: recipient.phone,
+              status: 'failed',
+              error: t('broadcast.invalidPhoneFormat'),
+            }
           }
-          lastError = errorMessage
-          // retry with next variant
-        }
-      }
 
-      if (sentMessageId) {
-        results.push({
-          phone: recipient.phone,
-          status: 'sent',
-          whatsapp_message_id: sentMessageId,
+          // Retry with phone variants on "not in allowed list" so numbers
+          // that differ only in a trunk-prefix 0 still reach recipients.
+          const variants = phoneVariants(sanitized)
+          let sentMessageId: string | null = null
+          let lastError: string | null = null
+
+          for (const variant of variants) {
+            try {
+              const result = await sendTemplateMessage({
+                phoneNumberId: config.phone_number_id,
+                accessToken,
+                to: variant,
+                templateName: template_name,
+                language: resolvedTemplate.language,
+                template: templateRow ?? undefined,
+                messageParams: recipient.messageParams,
+                params: recipient.params ?? [],
+              })
+              sentMessageId = result.messageId
+              lastError = null
+              break
+            } catch (error) {
+              const errorMessage =
+                error instanceof Error ? error.message : t('common.unknownError')
+              if (!isRecipientNotAllowedError(errorMessage)) {
+                lastError = errorMessage
+                break
+              }
+              lastError = errorMessage
+              // retry with next variant
+            }
+          }
+
+          if (sentMessageId) {
+            return {
+              phone: recipient.phone,
+              status: 'sent',
+              whatsapp_message_id: sentMessageId,
+            }
+          }
+
+          console.error(
+            `Failed to send broadcast to ${recipient.phone}:`,
+            lastError
+          )
+          return {
+            phone: recipient.phone,
+            status: 'failed',
+            error: lastError || t('common.unknownError'),
+          }
         })
-        sentCount++
-      } else {
-        console.error(
-          `Failed to send broadcast to ${recipient.phone}:`,
-          lastError
-        )
-        results.push({
-          phone: recipient.phone,
-          status: 'failed',
-          error: lastError || t('common.unknownError'),
-        })
-        failedCount++
+      )
+
+      for (const r of sliceResults) {
+        results.push(r)
+        if (r.status === 'sent') sentCount++
+        else failedCount++
       }
     }
 

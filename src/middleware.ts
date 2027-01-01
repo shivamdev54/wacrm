@@ -4,9 +4,14 @@ import { NextResponse, type NextRequest } from 'next/server'
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Machine-to-machine endpoints authenticate via HMAC signature or Bearer API
-  // key rather than browser cookies — skip Supabase session verification.
-  if (pathname.startsWith('/api/whatsapp/webhook') || pathname.startsWith('/api/v1/')) {
+  // Machine-to-machine endpoints authenticate via HMAC signature, Bearer API
+  // key, or x-cron-secret rather than browser cookies — skip Supabase session verification.
+  if (
+    pathname.startsWith('/api/whatsapp/webhook') ||
+    pathname.startsWith('/api/v1/') ||
+    pathname.startsWith('/api/automations/cron') ||
+    pathname.startsWith('/api/flows/cron')
+  ) {
     return NextResponse.next()
   }
 

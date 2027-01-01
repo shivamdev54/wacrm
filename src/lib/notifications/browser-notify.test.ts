@@ -264,6 +264,44 @@ describe("viewedConversationFromLocation", () => {
     expect(viewedConversationFromLocation("/dashboard", "?c=abc")).toBeNull();
     expect(viewedConversationFromLocation("/inbox-archive", "?c=abc")).toBeNull();
   });
+
+  it("matches the inbox route under a configured basePath", () => {
+    expect(
+      viewedConversationFromLocation(
+        "/whatsapp-automation/inbox",
+        "?c=123",
+        "/whatsapp-automation",
+      ),
+    ).toBe("123");
+    expect(
+      viewedConversationFromLocation(
+        "/whatsapp-automation/inbox/",
+        "?c=123",
+        "/whatsapp-automation/",
+      ),
+    ).toBe("123");
+    expect(
+      viewedConversationFromLocation(
+        "/inbox",
+        "?c=123",
+        "/whatsapp-automation",
+      ),
+    ).toBeNull();
+    expect(
+      viewedConversationFromLocation(
+        "/whatsapp-automation/dashboard",
+        "?c=123",
+        "/whatsapp-automation",
+      ),
+    ).toBeNull();
+    expect(
+      viewedConversationFromLocation(
+        "/whatsapp-automation/inbox-archive",
+        "?c=123",
+        "/whatsapp-automation",
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("conversationHref", () => {
